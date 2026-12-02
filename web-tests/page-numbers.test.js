@@ -1,0 +1,7 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {pageNumberList} from '../src/page-numbers.js';
+import {parsePageRange} from '../src/page-range.js';
+const pages=[{number:1,color:false,blank:false},{number:2,color:true,blank:false},{number:3,color:true,blank:true},{number:4,color:true,blank:false},{number:5,color:true,blank:false},{number:6,color:true,blank:false},{number:7,color:false,blank:false}];
+test('color, black and white, and blank lists match corrected classification without overlap',()=>{assert.equal(pageNumberList(pages,'color'),'2, 4-6');assert.equal(pageNumberList(pages,'bw'),'1, 7');assert.equal(pageNumberList(pages,'blank'),'3');pages[1].color=false;assert.equal(pageNumberList(pages,'color'),'4-6');assert.equal(pageNumberList(pages,'bw'),'1-2, 7');});
+test('all pages includes blank and unselected pages independent of preview window',()=>{assert.equal(pageNumberList(pages.map(p=>({...p,selected:false})),'all'),'1-7');const thousand=Array.from({length:1000},(_,i)=>({number:i+1,color:true,blank:false}));assert.equal(pageNumberList(thousand,'color'),'1-1000');assert.equal(parsePageRange(pageNumberList(thousand),1000).length,1000);});
+test('empty categories produce empty text and page order is normalized without mutating source',()=>{assert.equal(pageNumberList([]),'');assert.equal(pageNumberList(pages,'blank'),'3');const d=[{number:5},{number:1},{number:2},{number:2}];assert.equal(pageNumberList(d),'1-2, 5');assert.deepEqual(d.map(p=>p.number),[5,1,2,2]);});

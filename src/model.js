@@ -3,14 +3,25 @@ export function paperName(w,h) {
   const [short,long] = [w,h].sort((a,b)=>a-b);
   return sizes.find(([,a,b])=>Math.abs(short-Math.min(a,b))<=2 && Math.abs(long-Math.max(a,b))<=2)?.[0] ?? 'Kustom';
 }
-export function classifyColor(coverage, thresholdPercent) { return coverage >= thresholdPercent / 100; }
-export function colorCoverage(rgba) {
-  let colored=0;
-  for(let i=0;i<rgba.length;i+=4) {
-    const r=rgba[i],g=rgba[i+1],b=rgba[i+2];
-    if(Math.max(r,g,b)-Math.min(r,g,b)>=30 && Math.min(r,g,b)<240) colored++;
+export function classifyColor(coverage, thresholdPercent) {
+  const percent = coverage * 100;
+  // A decimal percentage can differ by one rounding step after conversion from pixels.
+  return percent + percent * Number.EPSILON >= thresholdPercent;
+}
+export function analyzePagePixels(rgba) {
+  let colored = 0;
+  let blank = rgba.length > 0 && rgba.length % 4 === 0;
+  for (let i = 0; i < rgba.length; i += 4) {
+    const red = rgba[i], green = rgba[i + 1], blue = rgba[i + 2];
+    if (red === 255 && green === 255 && blue === 255) continue;
+    blank = false;
+    const darkest = Math.min(red, green, blue);
+    if (darkest < 240 && Math.max(red, green, blue) - darkest >= 30) colored++;
   }
-  return rgba.length ? colored/(rgba.length/4) : 0;
+  return { coverage: rgba.length ? colored / (rgba.length / 4) : 0, blank };
+}
+export function colorCoverage(rgba) {
+  return analyzePagePixels(rgba).coverage;
 }
 // Only purely white pixels count as blank. Preserve even very faint marks.
 export function isBlankPage(rgba) {
@@ -20,35 +31,22 @@ export function isBlankPage(rgba) {
   }
   return true;
 }
+export function hasNoVisibleText(textItems) {
+  return Array.isArray(textItems) &&
+    !textItems.some(item => typeof item?.str === 'string' && item.str.trim());
+}
 // A low-resolution white preview is insufficient evidence on its own.
 export function isBlankFromEvidence(lowResolution, textItems, highResolution) {
-  if (!isBlankPage(lowResolution) || !Array.isArray(textItems)) return false;
-  if (textItems.some(item => typeof item.str === 'string' && item.str.trim())) return false;
-  return !!highResolution && isBlankPage(highResolution);
+  return isBlankPage(lowResolution) && hasNoVisibleText(textItems) &&
+    !!highResolution && isBlankPage(highResolution);
 }
 export function calculate(pages, bwPrice, colorPrice) {
   let bw=0,color=0;
   for(const p of pages) if(p.selected && !p.blank) { if(p.color) color+=p.copies; else bw+=p.copies; }
   return {bw,color,total:bw*bwPrice+color*colorPrice};
 }
-export function printPlan(pages, reverse = false) {
-  const ordered = reverse ? [...pages].reverse() : pages;
-  return ordered.flatMap(p=>p.selected && !p.blank ? Array.from({length:p.copies},()=>({number:p.number,color:p.color})) : []);
-}
-// A reversing driver cancels an already reversed document; compensate once.
-export function reverseForDriver(desiredReverse, driverReverses) {
-  return Boolean(desiredReverse) !== Boolean(driverReverses);
-}
-export function printPreferences(storage) {
-  const defaults={reverse:true,driverReverse:true};
-  try {
-    const saved=JSON.parse(storage.getItem('hyprint.printPreferences') || 'null');
-    if (saved && ['reverse','driverReverse'].every(key=>typeof saved[key]==='boolean')) return {reverse:saved.reverse,driverReverse:saved.driverReverse};
-  } catch {}
-  return defaults;
-}
-export function storePrintPreferences(storage, preferences) {
-  try {storage.setItem('hyprint.printPreferences',JSON.stringify(preferences));} catch {}
+export function printPlan(pages) {
+  return pages.flatMap(p=>p.selected && !p.blank ? Array.from({length:p.copies},()=>({number:p.number,color:p.color})) : []);
 }
 export function documentKind(name) {
   const suffix = name.toLowerCase().split('.').pop();

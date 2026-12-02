@@ -7,15 +7,19 @@
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
     "test": "node --test web-tests/*.test.js",
+    "test:browser": "npm run build && node --test browser-tests/*.test.js",
     "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {
     "docx-preview": "^0.4.1",
     "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",
+    "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.4.299"
   },
   "devDependencies": {
+    "fflate": "0.8.3",
+    "playwright": "1.65.1",
     "vite": "^7.2.0"
   }
 }

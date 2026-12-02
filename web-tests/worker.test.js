@@ -24,6 +24,17 @@ test('public settings have sensible defaults without exposing secrets',async()=>
   assert.equal(r.status,200);assert.deepEqual(await r.json(),{threshold:1,bwPrice:500,colorPrice:1500});
   assert.equal(r.headers.get('cache-control'),'no-store');
 });
+
+test('paper-specific rates survive saving and reject malformed or unsupported entries',async()=>{
+  const env=fixture();const cookie=(await login(env)).headers.get('set-cookie').split(';')[0];
+  const value={threshold:1,bwPrice:500,colorPrice:1500,paperRates:{A3:{bwPrice:1200,colorPrice:3500}}};
+  const put=body=>worker.fetch(req('/api/admin/settings',{method:'PUT',headers:{Cookie:cookie},body:JSON.stringify(body)}),env);
+  assert.equal((await put(value)).status,200);
+  assert.deepEqual(await (await worker.fetch(req('/api/settings'),env)).json(),value);
+  for(const paperRates of [{A3:{bwPrice:-1,colorPrice:3000}},{A3:{bwPrice:500.5,colorPrice:3000}},{unknown:{bwPrice:1,colorPrice:2}},null,[]]) {
+    assert.equal((await put({...value,paperRates})).status,400);
+  }
+});
 test('updates require valid authentication and a same-origin request',async()=>{
   const env=fixture();const data=JSON.stringify({threshold:2,bwPrice:400,colorPrice:2000});
   assert.equal((await worker.fetch(req('/api/admin/settings',{method:'PUT',body:data}),env)).status,401);
@@ -132,3 +143,4 @@ test('authentication fails closed without the password database or pepper',async
   const noDb=fixture();delete noDb.AUTH_DB;assert.equal((await login(noDb)).status,503);
   const noPepper=fixture();delete noPepper.PASSWORD_PEPPER;assert.equal((await login(noPepper)).status,503);
 });
+test('removed revision and AI endpoints return 404 and cannot invoke inference',async()=>{const env=fixture();let calls=0;env.AI={run:async()=>{calls++;throw Error('must not call');}};for(const [path,method]of [['/api/dissertation/status','GET'],['/api/dissertation/analyze','POST'],['/api/admin/dissertation-ai','PUT']]){const r=await worker.fetch(req(path,{method,...(method==='GET'?{}:{body:JSON.stringify({enabled:true,consent:true,excerpts:'test'})})}),env);assert.equal(r.status,404,path);}assert.equal(calls,0);});

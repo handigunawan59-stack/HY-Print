@@ -11,6 +11,10 @@ test('threshold ignores small color coverage', () => {
   assert.equal(classifyColor(0.009, 1), false);
   assert.equal(classifyColor(0.01, 1), true);
 });
+test('counts a page as color exactly at a decimal percentage threshold', () => {
+  assert.equal(classifyColor(9 / 1000, 0.9), true);
+  assert.equal(classifyColor(9 / 1001, 0.9), false);
+});
 test('color coverage counts visibly saturated pixels', () => {
   assert.equal(colorCoverage(new Uint8ClampedArray([255, 0, 0, 255, 220, 220, 220, 255])), 0.5);
 });
@@ -67,9 +71,9 @@ test('skip blank excludes only selected blank pages from print and estimates', a
   assert.deepEqual(filterPages(pages,'bw',true,true).map(p => p.number), [1,2]);
 });
 
-test('reverse print prepares selected pages last to first and keeps each page copies together', () => {
+test('print preserves source order and keeps each page copies together', () => {
   const pages=[{number:1,selected:true,color:false,copies:2},{number:2,selected:false,color:false,copies:1},{number:3,selected:true,color:true,copies:2}];
-  assert.deepEqual(printPlan(pages, true), [{number:3,color:true},{number:3,color:true},{number:1,color:false},{number:1,color:false}]);
+  assert.deepEqual(printPlan(pages, true), [{number:1,color:false},{number:1,color:false},{number:3,color:true},{number:3,color:true}]);
   assert.deepEqual(pages.map(page=>page.number), [1,2,3]);
 });
 
@@ -78,22 +82,7 @@ test('blank detector does not discard a page containing one extremely pale color
   assert.equal(isBlankPage(new Uint8ClampedArray([255,255,255,255, 254,255,255,255])), false);
 });
 
-test('compensates for driver page reversal to maintain the requested final order', async () => {
-  const { reverseForDriver } = await import('../src/model.js');
-  assert.equal(reverseForDriver(true,false), true);
-  assert.equal(reverseForDriver(true,true), false);
-  assert.equal(reverseForDriver(false,true), true);
-  assert.equal(reverseForDriver(false,false), false);
-});
 
-test('print preferences default to reversed driver compensation and preserve user choices', async () => {
-  const { printPreferences, storePrintPreferences } = await import('../src/model.js');
-  const values=new Map();
-  const storage={getItem:key=>values.get(key) ?? null,setItem:(key,value)=>values.set(key,value)};
-  assert.deepEqual(printPreferences(storage), {reverse:true,driverReverse:true});
-  storePrintPreferences(storage, {reverse:false,driverReverse:false});
-  assert.deepEqual(printPreferences(storage), {reverse:false,driverReverse:false});
-});
 
 test('automatically leave detected blank pages out of printing and pricing', () => {
   const pages = [
@@ -121,11 +110,6 @@ test('reports document and print counts including corrected blank pages', async 
   assert.deepEqual(documentSummary(pages,'bw'), {total:3,blank:0,content:3,printing:1,sheets:1,bw:1,color:0});
 });
 
-test('legacy preference cannot disable skipping of blank pages', async () => {
-  const { printPreferences } = await import('../src/model.js');
-  const storage={getItem:()=>JSON.stringify({reverse:false,driverReverse:true,skipBlank:false})};
-  assert.deepEqual(printPreferences(storage), {reverse:false,driverReverse:true});
-});
 
 test('blank classification preserves tiny text or marks seen at higher resolution', async () => {
   const { isBlankFromEvidence } = await import('../src/model.js');

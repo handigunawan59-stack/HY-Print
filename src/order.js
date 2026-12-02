@@ -15,9 +15,8 @@ export function summarizeOrder(documents, mode, bwPrice, colorPrice) {
     color:values.color, totalPrice:values.total};
 }
 
-export function planOrder(documents, mode, reverse=false) {
+export function planOrder(documents, mode) {
   const pages = documents.flatMap(doc => filterPages(doc.pages,mode,true,true).map(page=>({documentId:doc.id,...page})));
-  if (reverse) pages.reverse();
   return pages.flatMap(page=>Array.from({length:page.copies},()=>({documentId:page.documentId,number:page.number,color:page.color})));
 }
 

@@ -18,8 +18,8 @@ test('build the print sequence across documents without mixing same page numbers
   ]);
 });
 
-test('reverse full order of pages across documents while preserving copies',()=>{
-  assert.deepEqual(planOrder(documents,'all',true).map(p=>p.documentId), ['doc-b','doc-b','doc-b','doc-a','doc-a']);
+test('obsolete ordering argument does not change source order',()=>{
+  assert.deepEqual(planOrder(documents,'all',true).map(p=>p.documentId), ['doc-a','doc-a','doc-b','doc-b','doc-b']);
 });
 
 test('color filter includes only color pages from all documents',()=>{

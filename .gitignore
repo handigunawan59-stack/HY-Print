@@ -19,3 +19,9 @@ test-results/
 !.env.example
 .playwright-cli/
 .dev.vars*
+output/playwright/
+
+# Local test output: large PDFs, customer documents and helper scripts (never commit)
+output/
+# Generated at build time by scripts/source-archive.js
+public/hy-print-source.zip

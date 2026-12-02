@@ -1,365 +1,816 @@
-import './style.css';
+import { initIcons } from './ui-icons.js';
+import './app.css';
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import {paperName, classifyColor, colorCoverage, isBlankPage, isBlankFromEvidence, reverseForDriver, printPreferences, storePrintPreferences, documentKind, filterPages} from './model.js';
-import {validatePasswordChange} from './admin-password.js';
-import {summarizeOrder, planOrder, applyRange, applyBulk, hasPendingRange} from './order.js';
-
+import { classifyColor, filterPages } from './model.js';
+import { inspectPdfPage } from './pdf-inspection.js';
+import { analyzeDocuments, sizeKey, reportHtml, reportCsv } from './inspection.js';
+import { validatePageCount, pageWindow } from './inspection-limits.js';
+import { initPagePreview } from './page-preview.js';
+import { correctPage } from './page-correction.js';
+import { nonA4Summary } from './non-a4.js';
+import { pageNumberList } from './page-numbers.js';
+import { normalizePageLabels, pageLabelList, duplicateLabels } from './page-labels.js';
+import { parsePageRange } from './page-range.js';
+import { printSelectedPages } from './browser-print.js';
+import { initAdmin } from './admin.js';
+import { $, el } from './dom.js';
+import { cleanSettings, DEFAULT_COLOR_THRESHOLD, RATE_PAPERS } from './settings.js';
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-const $ = id => document.getElementById(id);
-const ui = Object.fromEntries(['file','notice','file-info','filename','file-detail','page-count','pages','select-all','select-none','change-file','preview-label','doc-summary','threshold','bw-price','color-price','bw-rate','color-rate','threshold-info','settings-status','settings-retry','total','summary','print','admin-open','admin-close','admin-dialog','admin-message','login-form','admin-form','admin-password','admin-logout','preview-dialog','preview-title','preview-meta','preview-close','preview-canvas','password-details','password-form','current-password','new-password','confirm-password','documents','add-file','page-range','apply-range','range-message','active-document-label','bulk-mode','bulk-copies','apply-bulk'].map(id=>[id,$(id)]));
-const state = {documents:[],activeId:null,busy:false,printing:false,settings:null,previewFilter:'all',printFilter:'all'};
-let nextDocumentId=1;
-const activeDocument = () => state.documents.find(doc=>doc.id===state.activeId) || null;
-Object.defineProperties(state, {
-  pages:{get:()=>activeDocument()?.pages || []},
-  pdf:{get:()=>activeDocument()?.pdf || null}
-});
-let preferences={reverse:true,driverReverse:true};
-try {preferences=printPreferences(localStorage)} catch {}
-$('print-order').value=preferences.reverse?'reverse':'forward';$('driver-reverse').checked=preferences.driverReverse;
-function savePrintOptions(){try {storePrintPreferences(localStorage,{reverse:$('print-order').value==='reverse',driverReverse:$('driver-reverse').checked})} catch {}}
-const rupiah = n => 'Rp '+new Intl.NumberFormat('id-ID').format(n);
-function showNotice(text) { ui.notice.textContent=text; ui.notice.hidden=!text; }
-function showAdmin(text) { ui['admin-message'].textContent=text; ui['admin-message'].hidden=!text; }
-function clampInput(input,min,max,fallback) {
-  const n=Number(input.value); const value=Number.isFinite(n) && input.value!=='' ? Math.max(min,Math.min(max,n)) : fallback;
-  input.value=value; return value;
+const state = {
+  documents: [],
+  activeId: null,
+  busy: false,
+  settings: null,
+  previewFilter: 'all',
+  previewWindow: 0,
+  // 'physical' = page order (what printing uses); 'label' = numbers shown by PDF viewers.
+  numberMode: 'physical',
+};
+// The page grid fills the space left on screen (no page scroll), so the
+// number of thumbnails per "bagian" follows the grid's measured size.
+const MAX_TILE_WIDTH = 210;
+const TILE_META_HEIGHT = 54;
+let gridLayout = { cols: 3, rows: 2 };
+const previewPageSize = () => gridLayout.cols * gridLayout.rows;
+
+function measureGrid(grid) {
+  const width = grid.clientWidth,
+    height = grid.clientHeight;
+  if (!width) return gridLayout; // hidden (e.g. the "Hasil" tab on phones)
+  const gap = parseFloat(getComputedStyle(grid).columnGap) || 12;
+  const cols = Math.min(10, Math.max(1, Math.ceil((width + gap) / (MAX_TILE_WIDTH + gap))));
+  const tileWidth = (width - (cols - 1) * gap) / cols;
+  // Phones get squatter tiles so at least two rows fit on screen.
+  const tileHeight = tileWidth * (width < 520 ? 0.85 : 1.15) + TILE_META_HEIGHT;
+  const rows = Math.min(6, Math.max(1, Math.floor((height + gap) / (tileHeight + gap))));
+  return { cols, rows };
 }
-function updateSummary() {
-  const counts=summarizeOrder(state.documents,state.printFilter,state.settings?.bwPrice??0,state.settings?.colorPrice??0);
-  ui.total.textContent=rupiah(counts.totalPrice);
-  ui['doc-summary'].textContent=counts.total?`${counts.documents} dokumen · ${counts.total} halaman · ${counts.blank} kosong · ${counts.content} berisi`:'Belum ada dokumen';
-  ui.summary.textContent=counts.total?`${counts.printing} halaman dipilih · ${counts.sheets} halaman cetak · ${counts.bw} hitam putih · ${counts.color} warna`:'Belum ada halaman untuk dicetak';
-  const pending=state.documents.filter(doc=>doc.rangeDirty);
-  if(pending.length)ui.summary.textContent+=` · Terapkan pilihan halaman pada ${pending.map(doc=>doc.name).join(', ')} sebelum mencetak.`;
-  ui.print.disabled=state.busy || !state.settings || counts.sheets===0 || hasPendingRange(state.documents);
+function applyGridLayout() {
+  const grid = $('pages');
+  const previousSize = previewPageSize();
+  gridLayout = measureGrid(grid);
+  grid.style.gridTemplateColumns = `repeat(${gridLayout.cols}, minmax(0, 1fr))`;
+  grid.style.gridTemplateRows = `repeat(${gridLayout.rows}, minmax(0, 1fr))`;
+  const nextSize = previewPageSize();
+  if (nextSize === previousSize) return;
+  // Keep the first visible page in view when the layout changes size.
+  state.previewWindow = Math.floor((state.previewWindow * previousSize) / nextSize);
+  drawRows();
+  if (state.busy) setBusy(true);
 }
-function setBusy(value) {
-  state.busy=value; document.body.classList.toggle('busy',value);
-  ui['select-all'].disabled=value || !state.pages.length;
-  ui['select-none'].disabled=value || !state.pages.length;
-  for(const id of ['page-range','apply-range','bulk-mode','bulk-copies','apply-bulk']) ui[id].disabled=value || !state.pages.length;
-  ui.file.disabled=value;ui['add-file'].disabled=value;ui['admin-open'].disabled=value;
-  ui.documents.querySelectorAll('button').forEach(button=>{button.disabled=value});
-  ui.pages.querySelectorAll('button,input,select').forEach(control=>{control.disabled=value || control.dataset.blankLocked==='true'});
-  document.querySelectorAll('[data-preview-filter],[data-print-filter]').forEach(control=>{control.disabled=value});
-  $('print-order').disabled=value;$('driver-reverse').disabled=value;
-  updateSummary();
-}
-function el(tag,attrs={},text) {
-  const node=document.createElement(tag);
-  for(const [key,value] of Object.entries(attrs)) { if(key==='class') node.className=value; else if(key==='title') node.title=value; else node.setAttribute(key,String(value)); }
-  if(text!==undefined) node.textContent=text;
-  return node;
-}
-function drawDocuments() {
-  ui.documents.replaceChildren();
-  if (!state.documents.length) ui.documents.append(el('p',{class:'documents-empty'},'Belum ada dokumen. Pilih file untuk memulai.'));
-  for(const [index,doc] of state.documents.entries()) {
-    const row=el('div',{class:'document-row'+(doc.id===state.activeId?' is-active':'')});
-    const select=el('button',{type:'button',class:'document-select','aria-label':`Atur dokumen ${index+1}: ${doc.name}`,'aria-pressed':String(doc.id===state.activeId)});
-    select.append(el('strong',{},`${index+1}. ${doc.name}`),el('small',{},`${doc.pages.length} halaman${doc.rangeDirty?' · pilihan belum diterapkan':''}`));
-    select.addEventListener('click',()=>{
-      state.activeId=doc.id;showActiveRange();
-      drawDocuments();drawRows();setBusy(false);
-    });
-    const remove=el('button',{type:'button',class:'document-remove','aria-label':`Hapus dokumen ${index+1}: ${doc.name} dari pesanan`},'Hapus');
-    remove.addEventListener('click',()=>{
-      const index=state.documents.findIndex(item=>item.id===doc.id);
-      if(index<0)return;
-      state.documents.splice(index,1);doc.loadingTask.destroy();
-      if(state.activeId===doc.id)state.activeId=state.documents[Math.min(index,state.documents.length-1)]?.id || null;
-      showActiveRange();
-      drawDocuments();drawRows();setBusy(false);
-    });
-    row.append(select,remove);ui.documents.append(row);
-  }
-  const doc=activeDocument();
-  ui['active-document-label'].textContent=doc?`Dokumen: ${doc.name}`:'Pilih dokumen untuk mengatur halamannya.';
-  ui['page-count'].textContent=state.documents.length?`${state.documents.length} dokumen`:'Belum ada dokumen';
-}
-function showActiveRange() {
-  const doc=activeDocument();ui['page-range'].value=doc?.rangeDraft || '';
-  ui['range-message'].textContent=doc?.rangeDirty?'Tekan Pilih halaman untuk menerapkan nomor halaman sebelum mencetak.':'Gunakan koma untuk memisahkan nomor dan tanda - untuk rentang.';
-}
-function clearRangeForManualSelection() {
-  const doc=activeDocument();if(!doc)return;
-  doc.rangeDraft='';doc.rangeApplied='';doc.rangeDirty=false;showActiveRange();
-}
-function drawRows() {
-  ui.pages.replaceChildren();
-  const visible=filterPages(state.pages,state.previewFilter);
-  ui['preview-label'].textContent=state.pages.length?`${visible.length} dari ${state.pages.length} halaman`:'Belum ada halaman';
-  if(!visible.length) {ui.pages.append(el('p',{class:'empty'},state.pages.length?'Tidak ada halaman yang sesuai pilihan ini.':'Pilih dokumen untuk melihat halaman di sini.'));return;}
-  visible.forEach(page=>{
-    const tile=el('article',{class:'page-tile'}),imageArea=el('button',{type:'button',class:'tile-image','aria-label':`Perbesar pratinjau halaman ${page.number}`});
-    imageArea.addEventListener('click',()=>showPreview(page));
-    const image=el('img',{src:page.thumb,alt:`Pratinjau halaman ${page.number}`,class:page.color?'':'bw'});imageArea.append(image);
-    const header=el('div',{class:'tile-head'}),label=el('label');
-    const check=el('input',{type:'checkbox','aria-label':`Cetak halaman ${page.number}`});check.checked=page.selected && !page.blank;check.disabled=page.blank;check.dataset.blankLocked=String(page.blank);
-    check.addEventListener('change',()=>{page.selected=check.checked;clearRangeForManualSelection();drawDocuments();updateSummary()});label.append(check,document.createTextNode(`Hal. ${page.number}`));
-    header.append(label,el('span',{},page.paper));
-    const controls=el('div',{class:'tile-controls'});
-    const mode=el('select',{'aria-label':`Warna cetak halaman ${page.number}`,title:`Warna pada halaman sekitar ${(page.coverage*100).toFixed(2)}%`});
-    mode.append(el('option',{value:'bw'},'Hitam putih'),el('option',{value:'color'},'Warna'));mode.value=page.color?'color':'bw';
-    mode.addEventListener('change',()=>{page.color=mode.value==='color';drawRows();updateSummary()});
-    const copies=el('input',{type:'number',min:1,max:99,step:1,'aria-label':`Salinan halaman ${page.number}`});copies.value=page.copies;
-    copies.addEventListener('change',()=>{page.copies=Math.trunc(clampInput(copies,1,99,1));copies.value=page.copies;updateSummary()});
-    const blank=el('select',{'aria-label':`Status halaman kosong ${page.number}`,title:'Periksa halaman ini dan ubah jika perlu'});
-    blank.append(el('option',{value:'content'},'Ada isi'),el('option',{value:'blank'},'Kosong'));blank.value=page.blank?'blank':'content';
-    blank.addEventListener('change',()=>{page.blank=blank.value==='blank';drawRows();updateSummary()});
-    controls.append(mode,copies);tile.append(imageArea,header,controls,blank);ui.pages.append(tile);
+new ResizeObserver(() => applyGridLayout()).observe($('pages'));
+
+const workspaceViews = document.querySelectorAll('[data-workspace-view]');
+for (const button of workspaceViews) {
+  button.addEventListener('click', () => {
+    $('workspace').dataset.view = button.dataset.workspaceView;
+    for (const option of workspaceViews) option.setAttribute('aria-pressed', String(option === button));
   });
 }
-let previewToken=0;
-async function showPreview(page) {
-  if(!state.pdf)return;
-  const token=++previewToken;
-  ui['preview-title'].textContent=`${activeDocument().name} — halaman ${page.number}`;
-  ui['preview-meta'].textContent=`${page.paper} · ${page.width.toFixed(0)} × ${page.height.toFixed(0)} mm · ${page.color?'Warna':'Hitam putih'}`;
-  ui['preview-canvas'].width=1;ui['preview-canvas'].height=1;
-  if(!ui['preview-dialog'].open)ui['preview-dialog'].showModal();
-  try {
-    const pdfPage=await state.pdf.getPage(page.number),base=pdfPage.getViewport({scale:1});
-    const viewport=pdfPage.getViewport({scale:Math.min(2,1300/Math.max(base.width,base.height))});
-    const canvas=document.createElement('canvas');canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
-    await pdfPage.render({canvasContext:canvas.getContext('2d'),viewport,background:'#fff'}).promise;
-    if(token!==previewToken)return;
-    ui['preview-canvas'].width=canvas.width;ui['preview-canvas'].height=canvas.height;ui['preview-canvas'].classList.toggle('bw',!page.color);
-    ui['preview-canvas'].getContext('2d').drawImage(canvas,0,0);
-  } catch(error){if(token===previewToken){ui['preview-dialog'].close();showNotice('Halaman tidak bisa ditampilkan: '+error.message)}}
+for (const button of document.querySelectorAll('[data-open-dialog]')) {
+  button.addEventListener('click', () => $(button.dataset.openDialog).showModal());
 }
-ui['preview-close'].addEventListener('click',()=>ui['preview-dialog'].close());
-ui['preview-dialog'].addEventListener('close',()=>previewToken++);
-function applySettings(value,{reclassify=false}={}) {
-  if(!Number.isFinite(value.threshold)||value.threshold<.1||value.threshold>100||!Number.isInteger(value.bwPrice)||value.bwPrice<0||value.bwPrice>10000000||!Number.isInteger(value.colorPrice)||value.colorPrice<0||value.colorPrice>10000000) throw new Error('Data pengaturan tidak valid.');
-  state.settings=value;
-  ui['bw-rate'].textContent=rupiah(value.bwPrice);ui['color-rate'].textContent=rupiah(value.colorPrice);ui['threshold-info'].textContent=`${value.threshold} %`;
-  ui.threshold.value=value.threshold;ui['bw-price'].value=value.bwPrice;ui['color-price'].value=value.colorPrice;
-  ui['settings-status'].textContent='';ui['settings-retry'].hidden=true;
-  if(reclassify){state.documents.forEach(doc=>doc.pages.forEach(p=>p.color=classifyColor(p.coverage,value.threshold)));drawRows();}
-  updateSummary();
+for (const button of document.querySelectorAll('[data-close-dialog]')) {
+  button.addEventListener('click', () => button.closest('dialog').close());
 }
-async function loadSettings({reclassify=false}={}) {
-  ui['settings-status'].textContent='Memuat pengaturan admin…';ui['settings-retry'].hidden=true;
-  try {
-    const response=await fetch('/api/settings',{cache:'no-store'});
-    if(!response.ok) throw new Error('Pengaturan belum tersedia.');
-    const value=await response.json();
-    applySettings(value,{reclassify});return true;
-  } catch(error) {
-    state.settings=null;ui['bw-rate'].textContent='—';ui['color-rate'].textContent='—';ui['threshold-info'].textContent='—';
-    ui['settings-status'].textContent='Pengaturan tidak dapat dimuat. Periksa koneksi, lalu coba lagi.';ui['settings-retry'].hidden=false;updateSummary();return false;
+
+let nextDocumentId = 1;
+const importCountsByFilename = new Map();
+const activeDocument = () => state.documents.find((d) => d.id === state.activeId) || null;
+const activePages = () => activeDocument()?.pages ?? [];
+const rupiah = (n) => (n === null ? '—' : 'Rp ' + n.toLocaleString('id-ID'));
+let noticeTimer;
+/** Toast message. Info hides itself after a few seconds; errors stay until clicked. */
+function showNotice(text, { error = false } = {}) {
+  const notice = $('notice');
+  clearTimeout(noticeTimer);
+  notice.textContent = text;
+  notice.hidden = !text;
+  notice.classList.toggle('is-error', error);
+  notice.title = text ? 'Klik untuk menutup' : '';
+  if (text && !error) noticeTimer = setTimeout(() => (notice.hidden = true), 6000);
+}
+$('notice').addEventListener('click', () => showNotice(''));
+
+// The document dropdown closes on an outside click or Escape, like a native menu.
+const documentPicker = document.querySelector('.document-picker');
+document.addEventListener('pointerdown', (event) => {
+  if (documentPicker.open && !documentPicker.contains(event.target)) documentPicker.open = false;
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && documentPicker.open) {
+    documentPicker.open = false;
+    documentPicker.querySelector('summary').focus();
+  }
+});
+function options() {
+  return {
+    mode: $('estimate-mode').value,
+    paper: $('paper-group').value,
+    includeBlank: $('include-blank').checked,
+  };
+}
+const currentThreshold = () => state.settings?.threshold ?? DEFAULT_COLOR_THRESHOLD;
+function reclassifyPages(pages, threshold) {
+  for (const page of pages) {
+    if (!page.colorOverride) page.color = classifyColor(page.coverage, threshold);
   }
 }
-async function api(path,options={}) {
-  const response=await fetch(path,{credentials:'same-origin',cache:'no-store',...options,headers:{'Content-Type':'application/json',...options.headers}});
-  let data={};try{data=await response.json()}catch{}
-  if(!response.ok) {const error=new Error(response.status===429?'Terlalu banyak percobaan. Coba lagi nanti.':response.status===401?'Sesi tidak aktif atau kata sandi salah.':'Permintaan gagal. Periksa koneksi dan coba lagi.');error.status=response.status;throw error;}
-  return data;
+function printSelectionStatus(doc, pages) {
+  if (!doc || state.busy) return '';
+  if (doc.rangeDirty) return 'Terapkan rentang di Pilihan halaman sebelum mencetak.';
+  if (!pages.length) {
+    if (doc.printMode === 'all') return 'Pilih setidaknya satu halaman untuk dicetak.';
+    const kind = doc.printMode === 'bw' ? 'hitam putih' : 'warna';
+    return `Tidak ada halaman ${kind} yang dipilih di ${doc.name}. Periksa filter cetak atau pilihan halaman.`;
+  }
+  const ranges = pageNumberList(pages).split(', ');
+  const numbers = ranges.length > 8 ? ranges.slice(0, 8).join(', ') + ', …' : ranges.join(', ');
+  return `${pages.length} halaman siap cetak dari ${doc.name} · nomor ${numbers}`;
 }
-async function openAdmin() {
-  showAdmin('');ui['login-form'].hidden=true;ui['admin-form'].hidden=true;ui['password-details'].hidden=true;ui['admin-dialog'].showModal();
-  try {await api('/api/admin/session');setAdminAuthenticated(true);} catch(error) {setAdminAuthenticated(false);if(error.status!==401)showAdmin(error.message);}
+function updateSelectionControls() {
+  const doc = activeDocument();
+  const mode = $('print-filter');
+  mode.disabled = state.busy || !doc;
+  const selectionUnavailable = mode.disabled || doc.rangeDirty;
+  const pages = doc ? filterPages(doc.pages, doc.printMode, true) : [];
+  $('print-selected').disabled = selectionUnavailable || !pages.length;
+  const status = printSelectionStatus(doc, pages);
+  const hint = $('print-selection-status');
+  if (hint.textContent !== status) hint.textContent = status;
+  hint.hidden = !status;
+  $('apply-bulk').disabled =
+    selectionUnavailable || !$('bulk-mode').value || !doc.pages.some(page => page.selected);
 }
-function setAdminAuthenticated(authenticated) {
-  ui['login-form'].hidden=authenticated;
-  ui['admin-form'].hidden=!authenticated;
-  ui['password-details'].hidden=!authenticated;
-  if(!authenticated) { ui['password-form'].reset();ui['password-details'].open=false; }
+function updateSummary() {
+  updateSelectionControls();
+  const q = analyzeDocuments(state.documents, state.settings, options());
+  for (const key of ['pages', 'color', 'bw', 'blank']) $('stat-' + key).textContent = q[key];
+  $('total').textContent = rupiah(q.total);
+  $('summary').textContent = `${q.billable} dari ${q.pages} halaman masuk estimasi.`;
+  $('doc-summary').textContent =
+    `${q.documents} dokumen · ${q.sizes.length} ukuran kertas · ${q.landscape} mendatar`;
+  const lines = $('invoice-lines');
+  lines.replaceChildren();
+  for (const line of q.lines) {
+    const row = el('div', { class: 'invoice-line' });
+    const label = line.blank ? 'Kosong' : line.color ? 'Warna' : 'Hitam putih';
+    row.append(
+      el('strong', {}, line.document),
+      el('p', {}, `${line.paper} · ${label} · ${line.quantity} × ${rupiah(line.rate)}`),
+      el('b', {}, rupiah(line.amount)),
+      el('small', {}, line.customRate ? 'Tarif khusus ukuran' : 'Tarif dasar'),
+    );
+    lines.append(row);
+  }
+  const pending = state.documents.filter(doc => doc.rangeDirty);
+  let reportStatus = '';
+  if (state.busy) reportStatus = 'Tunggu hingga pemrosesan PDF selesai.';
+  else if (!q.pages) reportStatus = 'Tambahkan PDF untuk membuat laporan.';
+  else if (pending.length) {
+    const names = pending.map(doc => '“' + doc.name + '”').join(', ');
+    reportStatus = `Rentang halaman belum diterapkan untuk ${names}. Buka Pilihan halaman pada dokumen tersebut, lalu tekan Terapkan.`;
+  }
+  $('report-status').textContent = reportStatus;
+  $('report-status').hidden = !reportStatus;
+  for (const id of ['report-html', 'report-csv']) $(id).disabled = Boolean(reportStatus);
+  if (pending.length)
+    $('summary').textContent +=
+      ' Terapkan rentang halaman yang belum disimpan sebelum mengunduh laporan.';
+  updatePageNumbers();
+  updateQuality();
 }
-ui['admin-open'].addEventListener('click',openAdmin);
-ui['admin-close'].addEventListener('click',()=>{ui['admin-password'].value='';ui['admin-dialog'].close()});
-ui['admin-dialog'].addEventListener('close',()=>{ui['admin-password'].value='';ui['password-form'].reset();ui['password-details'].open=false;showAdmin('')});
-ui['password-details'].addEventListener('toggle',()=>{if(!ui['password-details'].open)ui['password-form'].reset()});
-ui['login-form'].addEventListener('submit',async event=>{
-  event.preventDefault();showAdmin('');const button=ui['login-form'].querySelector('button');button.disabled=true;
-  try {await api('/api/admin/login',{method:'POST',body:JSON.stringify({password:ui['admin-password'].value})});ui['admin-password'].value='';setAdminAuthenticated(true);}
-  catch(error){showAdmin(error.message)} finally{button.disabled=false;}
-});
-ui['admin-form'].addEventListener('submit',async event=>{
-  event.preventDefault();showAdmin('');const button=ui['admin-form'].querySelector('button[type=submit]');button.disabled=true;
+
+const useLabels = (doc) => Boolean(doc?.hasLabels) && state.numberMode === 'label';
+const numberList = (doc, mode) =>
+  useLabels(doc) ? pageLabelList(doc.pages, mode) : pageNumberList(doc?.pages || [], mode);
+
+function updateNumberMode(doc) {
+  const toggle = $('number-mode');
+  toggle.hidden = !doc?.hasLabels;
+  for (const button of toggle.querySelectorAll('[data-number-mode]')) {
+    const active = button.dataset.numberMode === (useLabels(doc) ? 'label' : 'physical');
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
+  const hint = $('number-mode-hint');
+  let text = '';
+  if (doc?.hasLabels) {
+    if (useLabels(doc)) {
+      const duplicates = duplicateLabels(doc.pages);
+      text = 'Sesuai nomor yang tampil di Foxit/Acrobat. Untuk dialog cetak, nomor Fisik paling aman.';
+      if (duplicates.length) {
+        const sample = duplicates
+          .slice(0, 3)
+          .map((d) => `“${d.label}” (hal. ${d.numbers.join(' & ')})`)
+          .join(', ');
+        text = `Label kembar: ${sample}${duplicates.length > 3 ? ', …' : ''}. Gunakan nomor Fisik untuk mencetak.`;
+      }
+    } else {
+      const first = doc.pages.find((p) => p.label !== String(p.number));
+      text = `PDF ini memakai label halaman sendiri (mis. hal. ${first.number} tampil “${first.label}”). Nomor di bawah adalah urutan fisik.`;
+    }
+  }
+  hint.textContent = text;
+  hint.hidden = !text;
+  hint.classList.toggle('is-warning', useLabels(doc) && duplicateLabels(doc.pages).length > 0);
+}
+
+function updatePageNumbers() {
+  const doc = activeDocument();
+  $('copy-document-label').textContent = doc
+    ? 'Dokumen aktif: ' + doc.name
+    : 'Pilih dokumen untuk menyalin nomor halamannya.';
+  updateNumberMode(doc);
+  for (const mode of ['all', 'color', 'bw', 'blank']) {
+    const text = doc ? numberList(doc, mode) : '';
+    $('numbers-' + mode).value = text;
+    $('number-count-' + mode).textContent = filterPages(doc?.pages || [], mode).length;
+    document.querySelector('[data-copy-pages="' + mode + '"]').disabled = state.busy || !text;
+  }
+  const summary = nonA4Summary(doc?.pages || []);
+  $('non-a4-count').textContent = summary.count + ' halaman';
+  $('numbers-non-a4').value = summary.numbers;
+  document.querySelector('[data-copy-pages="non-a4"]').disabled = state.busy || !summary.count;
+  $('non-a4-hint').textContent = doc
+    ? summary.count
+      ? 'Ukuran asli ' + doc.name + '. A4 mendatar tetap termasuk A4.'
+      : 'Semua halaman dokumen aktif berukuran A4.'
+    : 'Ukuran asli dokumen aktif. A4 mendatar tetap termasuk A4.';
+  const groups = $('non-a4-groups');
+  groups.replaceChildren();
+  if (!summary.count)
+    groups.append(
+      el(
+        'p',
+        { class: 'hint' },
+        doc ? 'Tidak ada ukuran selain A4.' : 'Tambahkan PDF untuk melihat ukuran halamannya.',
+      ),
+    );
+  for (const group of summary.groups) {
+    const row = el('div', { class: 'non-a4-group' });
+    row.append(
+      el('strong', {}, group.label),
+      el('span', {}, group.count + ' halaman'),
+      el('p', {}, 'Halaman ' + group.numbers),
+    );
+    groups.append(row);
+  }
+  $('copy-status').textContent = '';
+  $('paper-copy-status').textContent = '';
+}
+async function copyPageNumbers(mode) {
+  const doc = activeDocument();
+  if (!doc || state.busy) return;
+  const text = mode === 'non-a4' ? nonA4Summary(doc.pages).numbers : numberList(doc, mode);
+  if (!text) return;
+  const kind = mode !== 'non-a4' && useLabels(doc) ? ' (label PDF)' : '';
+  const label = {
+    all: 'semua',
+    color: 'warna',
+    bw: 'hitam putih',
+    blank: 'kosong',
+    'non-a4': 'bukan A4',
+  }[mode];
+  const status = $(mode === 'non-a4' ? 'paper-copy-status' : 'copy-status');
   try {
-    const threshold=Number(ui.threshold.value),bwPrice=Number(ui['bw-price'].value),colorPrice=Number(ui['color-price'].value);
-    const result=await api('/api/admin/settings',{method:'PUT',body:JSON.stringify({threshold,bwPrice,colorPrice})});
-    applySettings(result.settings,{reclassify:true});
-    showAdmin('Pengaturan disimpan. Warna halaman diperiksa kembali. Perubahan mungkin belum langsung muncul di perangkat lain.');
-  } catch(error){showAdmin(error.message);if(error.status===401)setAdminAuthenticated(false);} finally{button.disabled=false;}
+    await navigator.clipboard.writeText(text);
+    status.textContent = 'Nomor halaman ' + label + kind + ' disalin dari ' + doc.name + '.';
+  } catch {
+    const field = $('numbers-' + mode);
+    field.focus();
+    field.select();
+    status.textContent =
+      'Salin otomatis tidak diizinkan browser. Nomor sudah dipilih; tekan Ctrl+C atau gunakan menu Salin.';
+  }
+}
+for (const button of document.querySelectorAll('[data-copy-pages]'))
+  button.onclick = () => copyPageNumbers(button.dataset.copyPages);
+for (const button of document.querySelectorAll('[data-number-mode]'))
+  button.onclick = () => {
+    state.numberMode = button.dataset.numberMode;
+    updatePageNumbers();
+    drawRows();
+  };
+
+function updatePaperGroups() {
+  const select = $('paper-group');
+  const previous = select.value;
+  const groups = new Map();
+  for (const doc of state.documents) {
+    for (const page of doc.pages) {
+      const key = sizeKey(page);
+      if (!groups.has(key)) groups.set(key, new Set());
+      groups.get(key).add(page.paper);
+    }
+  }
+  select.replaceChildren(el('option', { value: 'all' }, 'Semua ukuran'));
+  for (const [key, names] of groups) {
+    select.append(
+      el('option', { value: key }, `${[...names].join(' / ')} · ${key.replace('x', ' × ')} mm`),
+    );
+  }
+  select.value = groups.has(previous) ? previous : 'all';
+}
+function updateQuality() {
+  const d = activeDocument(),
+    box = $('quality-details');
+  box.replaceChildren();
+  $('reset-colors').disabled = state.busy || !d;
+  if (!d) {
+    box.textContent = 'Tambahkan PDF untuk melihat hasil pemeriksaan.';
+    return;
+  }
+  const sizes = new Set(d.pages.map(sizeKey)),
+    orientations = new Set(d.pages.map((p) => p.width > p.height));
+  const list = el('ul');
+  const flagged = d.pages.filter(
+    (p) => !p.blank && p.coverage > 0 && Math.abs(p.coverage * 100 - currentThreshold()) < 0.1,
+  );
+  for (const text of [
+    `${d.pages.length} halaman diperiksa. ${sizes.size} ukuran fisik; ${d.pages.filter((p) => p.width > p.height).length} mendatar.`,
+    sizes.size > 1
+      ? 'Ukuran kertas campuran: periksa dimensi setiap halaman.'
+      : 'Ukuran kertas konsisten.',
+    orientations.size > 1
+      ? 'Orientasi campuran: dokumen memuat halaman tegak dan mendatar.'
+      : 'Orientasi halaman konsisten.',
+    `${d.pages.filter((p) => p.blank).length} halaman ditandai kosong. Periksa tanda kecil atau hasil scan.`,
+    `${d.pages.filter((p) => p.colorOverride).length} koreksi warna manual · ${d.pages.filter((p) => p.blankOverride).length} koreksi status kosong.`,
+    flagged.length
+      ? `Periksa warna dekat ambang pada halaman ${flagged.map((p) => p.number).join(', ')}.`
+      : 'Tidak ada persentase warna yang dekat dengan ambang saat ini.',
+    'Deteksi warna/kosong adalah perkiraan, bukan pengukuran tinta atau jaminan kualitas scan.',
+  ])
+    list.append(el('li', {}, text));
+  box.append(list);
+}
+function setBusy(value) {
+  state.busy = value;
+  for (const id of [
+    'file',
+    'add-file',
+    'admin-open',
+    'page-range',
+    'apply-range',
+    'bulk-mode',
+    'select-all',
+    'select-none',
+    'grid-prev',
+    'grid-next',
+  ])
+    $(id).disabled =
+      value || (!['file', 'add-file', 'admin-open'].includes(id) && !activePages().length);
+  document
+    .querySelectorAll('#documents button,#pages input,#pages select,#pages button,[data-preview-filter]')
+    .forEach((n) => (n.disabled = value));
+  $('grid-prev').disabled = value || state.previewWindow === 0;
+  $('grid-next').disabled =
+    value ||
+    (state.previewWindow + 1) * previewPageSize() >=
+      filterPages(activePages(), state.previewFilter).length;
+  updateSummary();
+}
+function showActiveRange() {
+  const d = activeDocument();
+  $('page-range').value = d?.rangeDraft || '';
+  $('range-message').textContent = d?.rangeDirty
+    ? 'Tekan Terapkan untuk menggunakan rentang ini pada koreksi, estimasi, dan cetak.'
+    : 'Pilihan halaman berlaku untuk estimasi dan cetak. Semua halaman tetap diperiksa.';
+}
+function clearRange() {
+  const doc = activeDocument();
+  if (!doc) return;
+  const hadDraft = doc.rangeDirty;
+  doc.rangeDraft = doc.rangeApplied = '';
+  doc.rangeDirty = false;
+  showActiveRange();
+  if (hadDraft) drawDocuments();
+}
+function drawDocuments() {
+  const box = $('documents');
+  box.replaceChildren();
+  if (!state.documents.length)
+    box.append(el('p', { class: 'empty' }, 'Tambahkan PDF untuk memulai pemeriksaan.'));
+  for (const d of state.documents) {
+    const row = el('div', { class: 'document-row' + (d.id === state.activeId ? ' is-active' : '') }),
+      b = el('button', { class: 'document-select', 'aria-pressed': d.id === state.activeId });
+    b.append(
+      el('strong', {}, d.name),
+      el('small', {}, `${d.pages.length} halaman${d.rangeDirty ? ' · rentang belum diterapkan' : ''}`),
+    );
+    b.onclick = () => {
+      state.activeId = d.id;
+      state.previewWindow = 0;
+      refresh();
+      const picker = box.closest('details');
+      picker.open = false;
+      picker.querySelector('summary').focus();
+    };
+    const remove = el('button', { class: 'document-remove', 'aria-label': 'Hapus ' + d.name }, '×');
+    remove.onclick = () => {
+      state.documents = state.documents.filter((x) => x.id !== d.id);
+      d.loadingTask.destroy();
+      if (d.id === state.activeId) state.activeId = state.documents[0]?.id || null;
+      refresh();
+    };
+    row.append(b, remove);
+    box.append(row);
+  }
+  $('page-count').textContent = state.documents.length + ' berkas';
+  $('active-document-label').textContent = activeDocument()?.name || 'Belum ada PDF';
+  updatePaperGroups();
+}
+function drawRows() {
+  const box = $('pages');
+  box.replaceChildren();
+  const matching = filterPages(activePages(), state.previewFilter),
+    size = previewPageSize();
+  state.previewWindow = Math.max(
+    0,
+    Math.min(state.previewWindow, Math.ceil(matching.length / size) - 1),
+  );
+  const windowed = pageWindow(matching, state.previewWindow, size),
+    visible = windowed.pages;
+  $('preview-label').textContent = matching.length
+    ? `${state.previewWindow * size + 1}–${state.previewWindow * size + visible.length} dari ${matching.length} hasil (${activePages().length} halaman)`
+    : 'Tidak ada halaman';
+  $('grid-prev').disabled = state.busy || state.previewWindow === 0;
+  $('grid-next').disabled = state.busy || state.previewWindow >= windowed.total - 1;
+  $('grid-count').textContent = matching.length
+    ? `Bagian ${state.previewWindow + 1} dari ${windowed.total}`
+    : '0 bagian';
+  if (!visible.length) {
+    const empty = el('div', { class: 'empty-preview' });
+    empty.append(
+      el('span', {}, 'PDF'),
+      el(
+        'h3',
+        {},
+        activePages().length ? 'Tidak ada halaman pada filter ini' : 'Mulai dari dokumen Anda',
+      ),
+      el(
+        'p',
+        {},
+        activePages().length
+          ? 'Pilih filter lain untuk melanjutkan pemeriksaan.'
+          : 'Pilih atau seret berkas ke tombol Tambah PDF.',
+      ),
+    );
+    box.append(empty);
+    return;
+  }
+  for (const p of visible) {
+    const tile = el('article', { class: 'page-tile' }),
+      image = el('button', { class: 'tile-image', 'aria-label': `Perbesar halaman ${p.number}` });
+    image.append(el('img', { src: p.thumb, alt: `Halaman ${p.number}`, loading: 'lazy' }));
+    image.disabled = state.busy;
+    image.onclick = () => preview.open(activeDocument(), p.number);
+    const label = el('label', { class: 'tile-label' }),
+      check = el('input', { type: 'checkbox', 'aria-label': `Hitung halaman ${p.number}` });
+    check.disabled = state.busy;
+    check.checked = p.selected;
+    check.onchange = () => {
+      p.selected = check.checked;
+      clearRange();
+      updateSummary();
+    };
+    // Show the PDF's own label next to the physical number when they differ.
+    const showLabel = activeDocument()?.hasLabels && p.label !== String(p.number);
+    label.append(check, el('span', {}, 'Hal. ' + p.number));
+    if (showLabel)
+      label.append(el('small', { class: 'tile-pdf-label', title: 'Label di PDF: ' + p.label }, p.label));
+    const badge = el(
+      'span',
+      { class: 'page-badge ' + (p.blank ? 'is-blank' : p.color ? 'is-color' : 'is-bw') },
+      p.blank ? 'Kosong' : p.color ? 'Warna' : 'H/P',
+    );
+    const orientation = p.width > p.height ? 'Mendatar' : 'Tegak';
+    const coverage = `${(p.coverage * 100).toFixed(2)}%${p.colorOverride ? ' · manual' : ''}`;
+    const meta = el(
+      'span',
+      {
+        class: 'page-dimensions',
+        title: `${p.paper} · ${p.width.toFixed(1)} × ${p.height.toFixed(1)} mm · ${orientation} · warna ${(p.coverage * 100).toFixed(3)}%${p.colorOverride ? ' · koreksi manual' : ' · otomatis'}`,
+      },
+      `${p.paper} · ${orientation} · ${coverage}`,
+    );
+    const row = el('div', { class: 'tile-row' });
+    row.append(label, badge);
+    tile.classList.toggle('is-unselected', !p.selected);
+    check.addEventListener('change', () => tile.classList.toggle('is-unselected', !check.checked));
+    tile.append(image, row, meta);
+    box.append(tile);
+  }
+}
+function refresh() {
+  $('print-filter').value = activeDocument()?.printMode ?? 'all';
+  showActiveRange();
+  drawDocuments();
+  drawRows();
+  setBusy(state.busy);
+}
+const preview = initPagePreview(() => {
+  drawRows();
+  updateSummary();
 });
-ui['password-form'].addEventListener('submit',async event=>{
-  event.preventDefault();showAdmin('');
-  const currentPassword=ui['current-password'].value,newPassword=ui['new-password'].value;
-  const validation=validatePasswordChange(currentPassword,newPassword,ui['confirm-password'].value);
-  if(validation){showAdmin(validation);return;}
-  const button=ui['password-form'].querySelector('button[type=submit]');button.disabled=true;
+
+function refreshClassifications() {
+  for (const doc of state.documents) reclassifyPages(doc.pages, currentThreshold());
+  drawRows();
+  preview.syncCorrections();
+  updateSummary();
+}
+
+let settingsRevision = 0;
+function showSettingsStatus(message, retry = false) {
+  for (const prefix of ['', 'admin-']) {
+    const status = $(prefix + 'settings-status');
+    status.textContent = message;
+    status.hidden = !message;
+    $(prefix + 'settings-retry').hidden = !retry;
+  }
+  // A save replaces every tariff, including paper overrides that may still be loading.
+  for (const control of $('admin-form').querySelectorAll('input, button[type=submit]'))
+    control.disabled = Boolean(message);
+}
+function applySettings(value) {
+  value = cleanSettings(value);
+  settingsRevision++;
+  state.settings = value;
+  $('bw-rate').textContent = rupiah(value.bwPrice);
+  $('color-rate').textContent = rupiah(value.colorPrice);
+  $('threshold-info').textContent = `${value.threshold} %`;
+  $('threshold').value = value.threshold;
+  $('bw-price').value = value.bwPrice;
+  $('color-price').value = value.colorPrice;
+  for (const paper of RATE_PAPERS)
+    for (const key of ['bwPrice', 'colorPrice'])
+      $(`rate-${paper}-${key}`).value = value.paperRates?.[paper]?.[key] ?? '';
+  showSettingsStatus('');
+  refreshClassifications();
+}
+async function loadSettings() {
+  const revision = ++settingsRevision;
+  showSettingsStatus('Memuat tarif…');
   try {
-    await api('/api/admin/password',{method:'POST',body:JSON.stringify({currentPassword,newPassword})});
-    setAdminAuthenticated(false);
-    showAdmin('Kata sandi berhasil diubah. Masuk kembali dengan kata sandi baru.');
-  } catch(error){
-    if(error.status===401 || error.status===409){setAdminAuthenticated(false);showAdmin('Sesi berakhir atau kata sandi telah berubah. Masuk kembali.');}
-    else if(error.status===403)showAdmin('Kata sandi saat ini salah atau permintaan tidak diizinkan.');
-    else if(error.status===400)showAdmin('Kata sandi baru harus berbeda dari sebelumnya dan terdiri dari 12–256 karakter.');
-    else showAdmin(error.message);
-  } finally{button.disabled=false;}
-});
-ui['admin-logout'].addEventListener('click',async()=>{try{await api('/api/admin/logout',{method:'POST'});setAdminAuthenticated(false);showAdmin('Anda telah keluar.')}catch(error){showAdmin(error.message)}});
-ui['settings-retry'].addEventListener('click',()=>loadSettings({reclassify:true}));
+    const response = await fetch('/api/settings', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Pengaturan belum tersedia.');
+    const value = await response.json();
+    if (revision === settingsRevision) applySettings(value);
+  } catch (error) {
+    if (revision !== settingsRevision) return;
+    state.settings = null;
+    $('bw-rate').textContent = '—';
+    $('color-rate').textContent = '—';
+    $('threshold-info').textContent = '—';
+    showSettingsStatus('Tarif gagal dimuat. Periksa koneksi, lalu muat ulang tarif.', true);
+    refreshClassifications();
+  }
+}
+
+initAdmin(applySettings);
+$('settings-retry').addEventListener('click', loadSettings);
+$('admin-settings-retry').addEventListener('click', loadSettings);
+
 async function processFile(file) {
-  const kind=documentKind(file.name);
-  if(!kind) throw new Error('Pilih PDF atau Word .docx. File .doc perlu disimpan ulang sebagai .docx atau PDF.');
+  if (!file.size) throw new Error('File kosong. Pilih dokumen yang berisi data.');
+  if (file.size > 50 * 1024 * 1024)
+    throw new Error('Maksimal 50 MB per file. Kurangi ukuran file atau pisahkan dokumen.');
+  if (!/\.pdf$/i.test(file.name))
+    throw new Error('Pilih file PDF. Format Word dan gambar tidak didukung.');
   let loadingTask;
   try {
-    let bytes=await file.arrayBuffer();
-    if(kind==='docx') {
-      showNotice(`Mengubah ${file.name} menjadi PDF…`);
-      const {convertDocx}=await import('./docx.js');
-      bytes=await convertDocx(bytes,(n,total)=>showNotice(`Mengubah ${file.name}, halaman ${n} dari ${total}…`));
-    }
-    loadingTask=pdfjs.getDocument({data:bytes});const pdf=await loadingTask.promise;
-    const existingPages=state.documents.reduce((count,doc)=>count+doc.pages.length,0);
-    if(existingPages+pdf.numPages>300) throw new Error('Maksimal 300 halaman dalam satu pesanan.');
-    const pages=[];
-    for(let n=1;n<=pdf.numPages;n++) {
-      const page=await pdf.getPage(n), viewport=page.getViewport({scale:1});
-      const canvas=document.createElement('canvas');canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
-      const context=canvas.getContext('2d',{willReadFrequently:true});
-      await page.render({canvasContext:context,viewport,background:'#fff'}).promise;
-      const pixelData=context.getImageData(0,0,canvas.width,canvas.height).data;
-      const coverage=colorCoverage(pixelData);
-      let blank=false;
-      if (isBlankPage(pixelData)) {
-        try {
-          const text=await page.getTextContent();
-          if (Array.isArray(text.items) && !text.items.some(item=>typeof item.str==='string' && item.str.trim())) {
-            const highViewport=page.getViewport({scale:2});
-            if (highViewport.width * highViewport.height <= 32000000) {
-              const high=document.createElement('canvas');
-              high.width=Math.ceil(highViewport.width);high.height=Math.ceil(highViewport.height);
-              const highContext=high.getContext('2d',{willReadFrequently:true});
-              await page.render({canvasContext:highContext,viewport:highViewport,background:'#fff'}).promise;
-              blank=isBlankFromEvidence(pixelData,text.items,highContext.getImageData(0,0,high.width,high.height).data);
-              high.width=high.height=0;
-            }
-          }
-        } catch { blank=false; }
-      }
-      const width=viewport.width*25.4/72,height=viewport.height*25.4/72;
-      const scale=Math.min(180/canvas.width,210/canvas.height,1),thumb=document.createElement('canvas');
-      thumb.width=Math.max(1,Math.round(canvas.width*scale));thumb.height=Math.max(1,Math.round(canvas.height*scale));thumb.getContext('2d').drawImage(canvas,0,0,thumb.width,thumb.height);
-      pages.push({number:n,width,height,paper:paperName(width,height),coverage,color:classifyColor(coverage,state.settings.threshold),blank,selected:true,copies:1,thumb:thumb.toDataURL('image/jpeg',.78)});
-      canvas.width=canvas.height=thumb.width=thumb.height=0;
+    const bytes = await file.arrayBuffer();
+    loadingTask = pdfjs.getDocument({
+      data: new Uint8Array(bytes),
+      standardFontDataUrl: '/pdfjs/standard_fonts/',
+      cMapUrl: '/pdfjs/cmaps/',
+      cMapPacked: true,
+      wasmUrl: '/pdfjs/wasm/',
+      iccUrl: '/pdfjs/iccs/',
+      stopAtErrors: true,
+    });
+    const pdf = await loadingTask.promise;
+    const existingPages = state.documents.reduce((count, doc) => count + doc.pages.length, 0);
+    validatePageCount(existingPages, pdf.numPages);
+    // Labels a PDF viewer shows (e.g. "Sampul", "ii", "1"); null when they equal the page order.
+    const labels = normalizePageLabels(await pdf.getPageLabels().catch(() => null), pdf.numPages);
+    const pages = [];
+    for (let n = 1; n <= pdf.numPages; n++) {
+      const inspected = await inspectPdfPage(pdf, n);
+      pages.push({
+        ...inspected,
+        label: labels?.[n - 1] ?? String(n),
+        detectedBlank: inspected.blank,
+        selected: true,
+        colorOverride: false,
+      });
       showNotice(`Memeriksa ${file.name}, halaman ${n} dari ${pdf.numPages}…`);
+      if (n % 8 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    return {id:`doc-${nextDocumentId++}`,name:file.name,pages,pdf,loadingTask,kind,rangeDraft:'',rangeApplied:'',rangeDirty:false};
-  } catch(error) {
-    if(loadingTask) loadingTask.destroy();
+    const occurrence = (importCountsByFilename.get(file.name) ?? 0) + 1;
+    importCountsByFilename.set(file.name, occurrence);
+    return {
+      id: `doc-${nextDocumentId++}`,
+      // Put the import number after .pdf so a literal name like "scan (2).pdf" stays distinct.
+      name: occurrence === 1 ? file.name : `${file.name} (${occurrence})`,
+      pages,
+      hasLabels: Boolean(labels),
+      pdf,
+      loadingTask,
+      printMode: 'all',
+      rangeDraft: '',
+      rangeApplied: '',
+      rangeDirty: false,
+    };
+  } catch (error) {
+    await loadingTask?.destroy();
     throw error;
   }
 }
 async function inspectFiles(files) {
-  if(!files.length)return;
-  if(state.busy || state.printing){showNotice('Tunggu sampai proses selesai sebelum menambah dokumen.');return;}
-  if(!state.settings){showNotice('Pengaturan harga belum tersedia. Periksa koneksi lalu coba lagi.');return;}
-  setBusy(true);const failed=[];let wordAdded=false;
+  if (!files.length || state.busy) return;
+  setBusy(true);
+  const failed = [];
   try {
-    for(const file of files) {
-      if(state.documents.length>=20){failed.push(`${file.name}: maksimal 20 dokumen per pesanan.`);continue;}
+    for (const file of files) {
+      if (state.documents.length >= 20) {
+        failed.push(file.name + ': maksimal 20 file.');
+        continue;
+      }
       try {
-        const doc=await processFile(file);state.documents.push(doc);state.activeId=doc.id;wordAdded ||= doc.kind==='docx';
-      } catch(error) {
-        const message=error?.name==='PasswordException'?'PDF dilindungi kata sandi.':error?.name==='InvalidPDFException'?'File PDF rusak atau tidak dapat dibaca.':(error?.message||'Dokumen tidak bisa dibaca.');
-        failed.push(`${file.name}: ${message}`);
+        const doc = await processFile(file);
+        reclassifyPages(doc.pages, currentThreshold());
+        state.documents.push(doc);
+        state.activeId = doc.id;
+        state.previewWindow = 0;
+      } catch (error) {
+        const message =
+          error.name === 'PasswordException'
+            ? 'PDF dilindungi kata sandi. Gunakan PDF yang sudah dibuka.'
+            : error.message;
+        failed.push(file.name + ': ' + message);
       }
     }
   } finally {
-    showActiveRange();drawDocuments();drawRows();setBusy(false);
-    showNotice(failed.length?`Tidak dapat menambahkan ${failed.join(' ')} Dokumen lain tetap tersimpan dalam pesanan.`:wordAdded?'Word sudah diubah menjadi PDF. Periksa hasilnya karena tata letak atau huruf bisa berbeda.':'');
+    state.busy = false;
+    refresh();
+    showNotice(failed.join(' '), { error: failed.length > 0 });
   }
 }
-ui.file.addEventListener('change',event=>{const files=Array.from(event.target.files);event.target.value='';inspectFiles(files)});
-ui['add-file'].addEventListener('click',()=>ui.file.click());
-ui['change-file'].addEventListener('click',()=>ui.file.click());
-const drop=document.querySelector('.drop-zone');
-for(const event of ['dragenter','dragover']) drop.addEventListener(event,e=>{e.preventDefault();drop.classList.add('dragover')});
-for(const event of ['dragleave','drop']) drop.addEventListener(event,e=>{e.preventDefault();drop.classList.remove('dragover')});
-drop.addEventListener('drop',e=>inspectFiles(Array.from(e.dataTransfer.files)));
-ui['select-all'].addEventListener('click',()=>{state.pages.forEach(p=>p.selected=true);clearRangeForManualSelection();drawDocuments();drawRows();updateSummary()});
-ui['select-none'].addEventListener('click',()=>{state.pages.forEach(p=>p.selected=false);clearRangeForManualSelection();drawDocuments();drawRows();updateSummary()});
-ui['page-range'].addEventListener('input',()=>{
-  const doc=activeDocument();if(!doc)return;
-  doc.rangeDraft=ui['page-range'].value;
-  doc.rangeDirty=Boolean(doc.rangeDraft.trim()) && doc.rangeDraft.trim()!==doc.rangeApplied;
-  ui['range-message'].textContent=doc.rangeDirty?'Tekan Pilih halaman untuk menerapkan nomor halaman sebelum mencetak.':'Pilihan halaman terakhir tetap digunakan.';
-  drawDocuments();updateSummary();
-});
-function selectRange() {
-  if(!state.pages.length)return;
+$('file').onchange = (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  inspectFiles(files);
+};
+$('add-file').onclick = () => $('file').click();
+const drop = $('add-file');
+for (const name of ['dragenter', 'dragover'])
+  drop.addEventListener(name, (e) => {
+    e.preventDefault();
+    drop.classList.add('dragover');
+  });
+for (const name of ['dragleave', 'drop'])
+  drop.addEventListener(name, (e) => {
+    e.preventDefault();
+    drop.classList.remove('dragover');
+  });
+drop.addEventListener('drop', (e) => inspectFiles([...e.dataTransfer.files]));
+$('page-range').oninput = () => {
+  const doc = activeDocument();
+  if (!doc) return;
+  const wasDirty = doc.rangeDirty;
+  doc.rangeDraft = $('page-range').value;
+  doc.rangeDirty = doc.rangeDraft.trim() !== doc.rangeApplied;
+  showActiveRange();
+  if (doc.rangeDirty !== wasDirty) {
+    drawDocuments();
+    updateSummary();
+  }
+};
+$('apply-range').onclick = () => {
+  const d = activeDocument();
+  if (!d) return;
   try {
-    applyRange(state.pages,ui['page-range'].value);
-    const doc=activeDocument();doc.rangeApplied=ui['page-range'].value.trim();doc.rangeDraft=ui['page-range'].value;doc.rangeDirty=false;
-    const count=state.pages.filter(page=>page.selected && !page.blank).length;
-    ui['range-message'].textContent=`${count} halaman berisi dipilih. Halaman kosong tetap dilewati.`;
-    drawDocuments();drawRows();updateSummary();
-  } catch(error) {ui['range-message'].textContent=error.message;}
+    const numbers = new Set(parsePageRange($('page-range').value, d.pages.length));
+    for (const p of d.pages) p.selected = numbers.has(p.number);
+    d.rangeApplied = d.rangeDraft.trim();
+    d.rangeDirty = false;
+    showNotice('Pilihan estimasi dan cetak diperbarui.');
+    refresh();
+  } catch (e) {
+    $('range-message').textContent = e.message;
+  }
+};
+for (const [id, value] of [
+  ['select-all', true],
+  ['select-none', false],
+])
+  $(id).onclick = () => {
+    for (const p of activePages()) p.selected = value;
+    clearRange();
+    refresh();
+  };
+$('apply-bulk').onclick = () => {
+  if ($('apply-bulk').disabled) return;
+  const color = $('bulk-mode').value === 'color';
+  for (const page of activePages()) {
+    if (page.selected) correctPage(page, { color });
+  }
+  drawRows();
+  updateSummary();
+};
+for (const button of document.querySelectorAll('[data-preview-filter]'))
+  button.onclick = () => {
+    state.previewFilter = button.dataset.previewFilter;
+    state.previewWindow = 0;
+    document.querySelectorAll('[data-preview-filter]').forEach((b) => {
+      b.classList.toggle('active', b === button);
+      b.setAttribute('aria-pressed', String(b === button));
+    });
+    drawRows();
+  };
+for (const id of ['paper-group', 'estimate-mode', 'include-blank']) $(id).onchange = updateSummary;
+$('reset-colors').onclick = () => {
+  for (const p of activePages()) p.colorOverride = false;
+  reclassifyPages(activePages(), currentThreshold());
+  drawRows();
+  updateSummary();
+};
+$('bulk-mode').onchange = updateSelectionControls;
+$('print-filter').onchange = (event) => {
+  const doc = activeDocument();
+  if (!doc) return;
+  doc.printMode = event.target.value;
+  updateSelectionControls();
+};
+$('print-selected').onclick = async () => {
+  if ($('print-selected').disabled) return;
+  const doc = activeDocument();
+  const sheets = filterPages(doc.pages, doc.printMode, true).map(page => ({
+    number: page.number,
+    grayscale: !page.blank && !page.color,
+  }));
+
+  setBusy(true);
+  try {
+    await printSelectedPages(doc.pdf, sheets, doc.name, (page, total) => {
+      showNotice(`Memuat halaman cetak ${page} dari ${total}…`);
+    });
+    showNotice('');
+  } catch (error) {
+    showNotice('Dialog cetak gagal dibuka. ' + error.message, { error: true });
+  } finally {
+    setBusy(false);
+  }
+};
+
+function downloadReport(type) {
+  if (state.busy || !state.documents.length || state.documents.some((d) => d.rangeDirty)) return;
+  const content =
+    type === 'csv'
+      ? reportCsv(state.documents, state.settings, options())
+      : reportHtml(state.documents, state.settings, options());
+  const url = URL.createObjectURL(
+    new Blob([content], { type: type === 'csv' ? 'text/csv;charset=utf-8' : 'text/html;charset=utf-8' }),
+  );
+  const a = el('a', {
+    href: url,
+    download: `HY-Print-laporan-${new Date().toISOString().replace(/[:.]/g, '-')}.${type}`,
+  });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  showNotice('Laporan pemeriksaan sudah diunduh.');
 }
-ui['apply-range'].addEventListener('click',selectRange);
-ui['page-range'].addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();selectRange();}});
-ui['apply-bulk'].addEventListener('click',()=>{
-  if(activeDocument()?.rangeDirty){ui['range-message'].textContent='Tekan Pilih halaman dahulu agar nomor halaman diterapkan.';return;}
-  const mode=ui['bulk-mode'].value, raw=ui['bulk-copies'].value.trim();
-  if(!mode && !raw){ui['range-message'].textContent='Pilih warna cetak atau isi jumlah salinan.';return;}
-  const count=state.pages.filter(page=>page.selected && !page.blank).length;
-  if(!count){ui['range-message'].textContent='Pilih halaman berisi terlebih dahulu.';return;}
-  try {
-    applyBulk(state.pages,{color:mode ? mode==='color' : undefined,copies:raw ? Number(raw) : undefined});
-    ui['range-message'].textContent=`Pengaturan diterapkan ke ${count} halaman yang dipilih.`;
-    drawRows();updateSummary();
-  } catch(error){ui['range-message'].textContent=error.message;}
+$('report-html').onclick = () => downloadReport('html');
+$('report-csv').onclick = () => downloadReport('csv');
+window.addEventListener('beforeunload', (event) => {
+  if (state.documents.length || state.busy) {
+    event.preventDefault();
+    event.returnValue = '';
+  }
 });
-for(const button of document.querySelectorAll('[data-preview-filter]'))button.addEventListener('click',()=>{state.previewFilter=button.dataset.previewFilter;document.querySelectorAll('[data-preview-filter]').forEach(b=>{b.classList.toggle('active',b===button);b.setAttribute('aria-pressed',String(b===button))});drawRows()});
-for(const button of document.querySelectorAll('[data-print-filter]'))button.addEventListener('click',()=>{state.printFilter=button.dataset.printFilter;document.querySelectorAll('[data-print-filter]').forEach(b=>{b.classList.toggle('active',b===button);b.setAttribute('aria-pressed',String(b===button))});updateSummary()});
-$('print-order').addEventListener('change',savePrintOptions);
-$('driver-reverse').addEventListener('change',savePrintOptions);
-ui.print.addEventListener('click',async()=>{
-  const reverse=reverseForDriver($('print-order').value==='reverse',$('driver-reverse').checked);
-  if(hasPendingRange(state.documents)){showNotice('Terapkan pilihan nomor halaman sebelum mencetak.');return;}
-  const plan=planOrder(state.documents,state.printFilter,reverse);
-  if(!state.settings || !plan.length) return;
-  if(plan.length>250) {showNotice('Maksimal 250 halaman cetak setiap kali mencetak. Kurangi halaman atau jumlah salinan.');return;}
-  const byId=new Map(state.documents.map(doc=>[doc.id,doc]));
-  const sizes=new Set(plan.map(item=>{const page=byId.get(item.documentId).pages[item.number-1];return `${page.paper}:${page.width>page.height?'landscape':'portrait'}:${page.paper==='Kustom'?`${page.width.toFixed(0)}x${page.height.toFixed(0)}`:''}`;}));
-  if(sizes.size>1 && !window.confirm('Pesanan berisi ukuran atau posisi halaman yang berbeda. Jendela cetak memakai pengaturan kertas printer untuk seluruh pesanan. Periksa hasil cetak dan ukuran kertas sebelum melanjutkan. Lanjutkan?')) return;
-  const popup=window.open('','_blank');
-  if(!popup){showNotice('Jendela cetak diblokir. Izinkan jendela baru untuk situs ini, lalu coba lagi.');return;}
-  popup.document.title='HY Print';
-  popup.document.body.textContent='Menyiapkan halaman cetak. Mohon tunggu…';
-  state.printing=true;setBusy(true);showNotice('Menyiapkan halaman untuk dicetak…');
-  try {
-    const cache=new Map();
-    for(const item of plan) {
-      const key=`${item.documentId}-${item.number}-${item.color}`;
-      if(cache.has(key)) continue;
-      const page=await byId.get(item.documentId).pdf.getPage(item.number),viewport=page.getViewport({scale:2});
-      const canvas=document.createElement('canvas');canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
-      const ctx=canvas.getContext('2d',{willReadFrequently:!item.color});
-      await page.render({canvasContext:ctx,viewport,background:'#fff'}).promise;
-      if(!item.color) {
-        const img=ctx.getImageData(0,0,canvas.width,canvas.height);
-        for(let i=0;i<img.data.length;i+=4){const gray=Math.round(.299*img.data[i]+.587*img.data[i+1]+.114*img.data[i+2]);img.data[i]=img.data[i+1]=img.data[i+2]=gray;}
-        ctx.putImageData(img,0,0);
-      }
-      cache.set(key,canvas.toDataURL('image/png'));canvas.width=canvas.height=0;
-    }
-    popup.document.head.innerHTML='<style>@page{margin:0}html,body{margin:0;padding:0} .page{height:100vh;width:100%;display:flex;align-items:center;justify-content:center;break-after:page;page-break-after:always;overflow:hidden}.page:last-child{break-after:auto;page-break-after:auto}img{width:100%;height:100%;object-fit:contain}@media screen{.page{height:100vh}}</style>';
-    popup.document.body.replaceChildren();
-    const images=[];
-    for(const item of plan){const section=popup.document.createElement('div');section.className='page';const image=popup.document.createElement('img');image.src=cache.get(`${item.documentId}-${item.number}-${item.color}`);image.alt='';section.append(image);popup.document.body.append(section);images.push(image);}
-    await Promise.all(images.map(img=>img.decode()));
-    popup.focus();popup.print();
-    showNotice('Jendela cetak terbuka. Pilih printer dan kertas, lalu pilih 1 salinan.');
-  } catch(error){popup.close();showNotice('Halaman belum siap dicetak: '+(error.message||'kesalahan tidak diketahui'));}
-  finally{state.printing=false;setBusy(false);}
-});
+$('grid-prev').onclick = () => {
+  if (state.previewWindow > 0) {
+    state.previewWindow--;
+    drawRows();
+  }
+};
+$('grid-next').onclick = () => {
+  state.previewWindow++;
+  drawRows();
+};
+
 loadSettings();
+refresh();
+
+initIcons();
+try {
+  localStorage.removeItem('hyprint.dissertationHistory');
+} catch {}
+if (location.hash && location.hash !== '#workspace')
+  history.replaceState(null, '', location.pathname + location.search);

@@ -1,32 +1,106 @@
-# HY Print Web
+# HY Print — Pemeriksaan dan estimasi PDF
 
-HY Print membantu menyiapkan cetakan dari browser Windows. Dokumen PDF dan DOCX diproses di perangkat pengguna; dokumen tidak diunggah untuk pemeriksaan. Antarmuka dirancang menggunakan FigCraft.
+Aplikasi browser untuk memeriksa PDF dan menghitung estimasi biaya per halaman.
+Dokumen dibaca di perangkat pengguna dan tidak diunggah. Tombol Cetak membuka
+dialog cetak browser untuk halaman terpilih.
 
-[Buka HY Print](https://hy-print.handigunawan59-aa6.workers.dev)
+## Alur pengguna
+1. Tambahkan PDF: maksimal 20 file, 50 MB per file, 1.000 halaman total.
+2. Periksa pratinjau warna asli, persentase warna, status kosong, ukuran dan orientasi.
+3. Koreksi klasifikasi warna/status kosong bila perlu. Reset warna mengaktifkan
+   deteksi otomatis kembali pada dokumen aktif, tanpa mengubah koreksi status kosong.
+4. Pilih halaman untuk estimasi melalui kotak pilihan atau rentang per dokumen.
+   Pilihan halaman juga menjadi dasar untuk Cetak. Semua halaman tetap
+   masuk pemeriksaan. Pilihan ukuran/klasifikasi pada panel
+   biaya hanya menyaring estimasi. Untuk memasukkan halaman kosong, pilih
+   **Semua klasifikasi** dan aktifkan **Hitung halaman kosong**. Halaman tersebut
+   mendapat subtotal tersendiri dengan tarif hitam putih pada ukuran kertasnya.
+5. Lihat subtotal per dokumen, ukuran dan klasifikasi. Tarif khusus ukuran
+   dipakai jika tersedia; jika tidak, gunakan tarif dasar. Setiap halaman dihitung
+   sekali, tanpa jumlah salinan atau batas 250 sisi dari alur lama.
+6. Unduh laporan HTML atau CSV. Kedua format mencakup semua halaman, hasil
+   deteksi otomatis, klasifikasi akhir, koreksi warna dan status kosong, pilihan
+   halaman, status masuk estimasi, serta tarif dan subtotal.
+   File HTML dapat dibuka langsung di browser dan menggunakan tata letak mendatar
+   saat dicetak agar kolom tarif, subtotal, dan koreksi tetap terbaca.
+   CSV menggunakan UTF-8 BOM. Jika dua PDF memiliki nama yang sama, impor kedua
+   diberi nomor, misalnya `nota.pdf (2)`. Nama itu juga digunakan pada laporan.
+7. Pilih **Semua halaman**, **Hitam putih saja**, atau **Warna saja**, lalu klik
+   **Cetak**. Filter berlaku untuk halaman terpilih pada dokumen aktif dan
+   mengikuti klasifikasi terbaru. **Warna saja** mempertahankan warna PDF.
+   **Hitam putih saja** mengubah lembar cetak menjadi skala abu-abu.
+   **Semua halaman** mencetak halaman terpilih sesuai klasifikasi tersebut dan
+   menyertakan halaman terpilih yang ditandai kosong sebagaimana aslinya.
+   Setiap PDF baru dimulai dengan **Semua halaman**. Saat kembali ke PDF
+   sebelumnya, pilihan filter cetaknya dipulihkan. Ringkasan di bawah tombol
+   Cetak menampilkan jumlah dan nomor halaman dalam urutan cetak.
+   Atur printer, salinan, dan cetak bolak-balik di dialog browser.
 
-## Fitur
+## Pemeriksaan dan batasan
+Pemeriksaan dan pratinjau mengikuti tampilan cetak PDF. Misalnya, stempel yang
+diatur hanya muncul saat dicetak ikut diperiksa dan ditampilkan di pratinjau.
+Jika seluruh teks berasal dari lapisan yang dipastikan tersembunyi saat dicetak,
+halaman dapat ditandai kosong setelah pemeriksaan piksel pada dua resolusi.
+PDF.js membaca sumber dengan aset font/CMap/decoder lokal. Deteksi kosong memakai
+piksel dan bukti teks serta pemeriksaan resolusi lebih tinggi untuk kandidat kosong.
+Persentase warna merupakan estimasi piksel, bukan konsumsi tinta. Panel kualitas
+menandai ukuran/orientasi campuran dan warna dekat ambang. Pratinjau besar memiliki
+zoom, tombol sebelumnya/berikutnya dan lompat halaman. PDF berkata sandi ditolak.
+Word dan gambar tidak didukung. Kualitas scan dan hasil deteksi tetap perlu diperiksa.
 
-- Tambahkan sampai 20 dokumen PDF atau DOCX dalam satu pesanan, dengan total sampai 300 halaman dokumen. File tetap diproses di perangkat.
-- Pilih dokumen, lalu masukkan nomor seperti `1-5, 8, 10-12`. Atur warna dan jumlah salinan sekaligus untuk halaman yang dipilih pada dokumen tersebut.
-- Pratinjau semua halaman, halaman warna saja, atau hitam putih saja. Klik gambar halaman untuk melihatnya lebih besar; mode dan salinan dapat diubah per halaman.
-- Pilih semua halaman, hanya warna, atau hanya hitam putih untuk dicetak. Hanya halaman yang dicentang dan sesuai filter yang disertakan dalam perhitungan dan cetakan.
-- Admin mengatur tarif dan ambang warna, serta dapat mengganti kata sandi dari panel admin. Perubahan tarif atau ambang mungkin memerlukan waktu untuk tersebar ke lokasi lain.
-- Halaman yang terdeteksi kosong otomatis dilewati dari perhitungan dan cetakan. Jumlah halaman kosong, berisi, dan yang akan dicetak ditampilkan; status halaman dapat diperiksa dan diperbaiki.
-- Pilih urutan halaman belakang ke depan dan sesuaikan opsi kompensasi dengan pengaturan pembalikan pada printer.
-- DOCX dikonversi menjadi PDF di browser. Tata letak, font, gambar, dan pemisahan halaman dapat berbeda dari Microsoft Word; jika isi tidak dapat ditampung, simpan sebagai PDF di Word.
+Daftar dokumen hanya berada di memori browser. Refresh atau menutup tab menghapus
+pekerjaan; browser diberi permintaan peringatan sebelum keluar. Unduh laporan dahulu.
+Jika API tarif tidak tersedia, pemeriksaan tetap bisa dilakukan dengan ambang sementara
+0,2%. Estimasi biaya tersedia saat tarif berhasil dimuat. Ketika tarif tiba,
+aplikasi mengklasifikasikan seluruh halaman otomatis dengan ambang toko,
+termasuk halaman yang sedang dibaca. Koreksi manual tetap berlaku.
 
-## Cara menggunakan
+## Admin dan deployment
+API admin lama dipertahankan: tarif dasar/khusus dan ambang di Workers KV, hash kata
+sandi di D1, cookie sesi terlindungi, pembatas login dan validasi origin.
+Tarif dan secret produksi tidak diubah oleh rombakan antarmuka.
 
-Buka situs di browser modern pada Windows, lalu tambahkan satu atau beberapa PDF atau DOCX. Pilih dokumen dalam daftar, ketik nomor atau rentang halaman, lalu klik **Pilih halaman**. Untuk mengubah warna atau jumlah salinan sekaligus, isi pilihannya dan klik **Terapkan ke halaman terpilih**. Ulangi untuk dokumen lain; ringkasan mencakup seluruh pesanan. Di dialog cetak browser, pilih printer dan kertas, lalu pilih **semua halaman** dan **1 salinan** karena HY Print sudah menyiapkan jumlah salinan.
+Gunakan Node.js 22.13+ atau Node.js 24. Jalankan `npm ci` untuk memasang
+dependensi dan `npm run dev` untuk membuka aplikasi lokal.
+Jalankan `npm test` untuk pengujian modul. Untuk menguji alur pengguna pada
+build produksi, pasang Chromium sekali dengan `npx playwright install chromium`,
+lalu jalankan `npm run test:browser`. Pengujian memakai PDF dan tarif contoh lokal.
+Perintah `npm run build` juga membuat arsip kode sumber yang ditautkan dari footer.
+Deployment mengikuti [CLOUDFLARE.md](CLOUDFLARE.md). Dokumen pelanggan dan keluaran
+laporan tidak boleh diletakkan di `public/` atau `dist/`.
+Modul produksi/konversi lama yang tidak diimpor entrypoint tidak disertakan build.
 
-Untuk mengubah harga, ambang, atau kata sandi, pilih **Admin** dan masuk. Kata sandi baru minimal 12 karakter; setelah diganti, masuk kembali dengan kata sandi baru. Tarif dan ambang disimpan pada Cloudflare; dokumen pelanggan tetap di browser. Nilai awal tersedia jika belum ada pengaturan yang tersimpan.
+Lisensi GNU AGPL-3.0-or-later, lihat [LICENSE](LICENSE).
 
-Satu proses cetak dibatasi 250 halaman cetak termasuk salinan. Bila dokumen memiliki ukuran atau posisi halaman berbeda, periksa kertas pada dialog cetak karena pengaturan printer berlaku untuk seluruh tugas. Deteksi halaman kosong adalah perkiraan yang berhati-hati. Tanda sangat kecil mungkin tidak terdeteksi, sedangkan hasil scan berisik bisa dianggap berisi. Periksa dan perbaiki status halaman bila diperlukan. Browser tidak dapat membaca atau mengunci pengaturan urutan driver. Jika printer juga diatur membalik urutan, aktifkan opsi kompensasi yang sesuai dan periksa hasilnya. Deteksi warna adalah estimasi, bukan jaminan 100% atau pengukuran tinta. Halaman hitam putih dikirim sebagai gambar abu-abu, tetapi driver printer menentukan penggunaan tinta. Printer dan ukuran kertas dipilih melalui dialog browser. Hasil cetak fisik bergantung pada printer dan driver. File `.doc` lama harus disimpan sebagai `.docx` atau PDF terlebih dahulu.
+Pratinjau menampilkan 2, 4, atau 6 halaman per bagian sesuai lebar layar. Seluruh halaman
+tetap diperiksa dan dicakup laporan. Cache render halaman dilepas setelah analisis;
+proses memberi kesempatan browser memperbarui tampilan secara berkala. Kecepatan
+dan kapasitas praktis tetap bergantung pada ukuran/kerumitan PDF dan memori perangkat.
+Untuk halaman yang sangat panjang, resolusi gambar disesuaikan dengan batas kanvas
+browser. Dimensi kertas tetap mengikuti PDF. Jika pemeriksaan kedua pada resolusi
+lebih tinggi tidak memungkinkan, halaman tetap masuk estimasi dan dapat ditandai
+kosong secara manual.
 
-## Pengembangan dan deployment
+## Menyalin nomor halaman
+Panel Salin nomor halaman menyediakan daftar Semua, Warna, Hitam putih, dan Kosong
+untuk dokumen aktif. Nomor diringkas sebagai rentang, misalnya `1, 3, 5-8`.
+Daftar mengikuti koreksi klasifikasi/status kosong, mencakup seluruh dokumen
+(hingga 1.000 halaman), dan tidak berubah karena filter pratinjau atau pilihan
+estimasi. Halaman kosong tidak masuk daftar warna atau hitam putih. Tombol
+nonaktif bila kategori kosong atau analisis berjalan. Jika izin clipboard ditolak,
+kolom nomor dipilih agar pengguna bisa menyalinnya secara manual.
 
-Memerlukan Node.js 22 atau lebih baru. Jalankan `npm ci`, `npm test`, dan `npm run build`. Antarmuka membutuhkan API Worker, sehingga `npm run dev` saja tidak menyediakan login atau pengaturan admin. Lihat [CLOUDFLARE.md](CLOUDFLARE.md) untuk konfigurasi dan pengujian lokal. Perubahan GitHub tidak otomatis menerbitkan situs.
+## Ukuran selain A4
+Panel Bukan A4 menampilkan jumlah dan nomor semua halaman yang ukuran aslinya
+bukan A4 pada dokumen aktif, dengan tombol Salin dan rincian per ukuran.
+A4 tegak/mendatar serta toleransi dimensi standar tetap dianggap A4.
+Halaman kosong dan halaman di luar pilihan estimasi tetap diperiksa.
+Ukuran standar dikelompokkan tanpa membedakan orientasi; ukuran kustom
+dibedakan menurut dimensi (0,1 mm). PDF sumber dan perhitungan tarif tidak diubah.
 
-## Lisensi
-
-Proyek ini dirilis dengan GNU AGPL-3.0-or-later, lihat [LICENSE](LICENSE). Dependensi memiliki lisensinya masing-masing. Rilis desktop v0.1.0 merupakan versi lama dan tidak digunakan oleh situs ini.
+## Koreksi melalui pratinjau
+Kartu halaman hanya menampilkan label Warna, Hitam putih, atau Kosong.
+Buka halaman untuk menampilkan kontrol klasifikasi dan isi halaman di dialog
+pratinjau. Koreksi langsung memperbarui label, jumlah halaman, daftar salin,
+laporan, dan estimasi tanpa mengubah PDF asli. Navigasi dialog menampilkan
+pengaturan halaman aktif; koreksi massal tetap tersedia di Pilihan estimasi & koreksi.

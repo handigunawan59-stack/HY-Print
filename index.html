@@ -1,93 +1,159 @@
-<!doctype html>
-<html lang="id">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#f2f2f7" />
-  <link rel="icon" href="/hy-printing-mark.svg" type="image/svg+xml" />
-  <meta name="description" content="Periksa dokumen, hitung biaya, dan siapkan cetakan PDF atau Word." />
-  <title>HY Print — Ruang kerja cetak</title>
-</head>
-<body>
-  <header class="topbar">
-    <div class="brand"><img src="/hy-printing-mark.svg" alt="" /><div><strong>HY Print</strong><small>Ruang kerja cetak</small></div></div>
-    <div class="top-actions"><span class="privacy"><span aria-hidden="true">●</span> Dokumen tetap di perangkat Anda</span><button id="admin-open" class="button button-light" type="button">⚙ &nbsp;Admin</button></div>
-  </header>
-  <main class="main">
-    <div class="page-heading"><div><h1>Siapkan cetakan</h1><p>Tambahkan dokumen dan pilih halaman untuk satu pesanan.</p></div><span class="device-label">Untuk browser Windows</span></div>
-    <div class="workspace">
-      <section class="document-card card" aria-labelledby="doc-heading">
-        <div class="section-top"><div><h2 id="doc-heading">Dokumen</h2><p>Tambahkan satu atau beberapa dokumen. Semua diproses di perangkat Anda.</p></div><span class="file-count" id="page-count">Belum ada dokumen</span></div>
-        <label class="drop-zone" for="file"><span class="upload-icon" aria-hidden="true">＋</span><span><strong>Pilih dokumen PDF atau Word</strong><small>Klik atau seret beberapa dokumen ke sini</small></span><span class="file-pill">PDF / DOCX</span></label>
-        <input id="file" type="file" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="visually-hidden" multiple />
-        <p class="word-hint">File Word .docx diubah menjadi PDF. Periksa hasilnya karena tata letaknya bisa berbeda. Untuk file .doc, simpan dulu sebagai .docx atau PDF.</p>
-        <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
-        <div class="document-list-heading"><h3>Dokumen dalam pesanan</h3><button id="add-file" class="text-button" type="button">＋ Tambah dokumen</button></div>
-        <div id="documents" class="documents" aria-label="Daftar dokumen dalam pesanan"><p class="documents-empty">Belum ada dokumen. Pilih file untuk memulai.</p></div>
-        <div id="file-info" class="file-info" hidden><span class="pdf-icon">FILE</span><div class="filename"><strong id="filename"></strong><small id="file-detail"></small></div><button class="text-button" id="change-file" type="button">Ganti dokumen</button></div>
-        <div class="selection-panel" aria-labelledby="selection-heading">
-          <div class="selection-heading"><div><h3 id="selection-heading">Pilih halaman</h3><p id="active-document-label">Pilih dokumen untuk mengatur halamannya.</p></div></div>
-          <label class="control-label" for="page-range">Nomor halaman pada dokumen ini</label>
-          <div class="range-controls"><input id="page-range" type="text" placeholder="Contoh: 1-5, 8, 10-12" autocomplete="off" aria-describedby="range-message" disabled /><button id="apply-range" class="button button-light" type="button" disabled>Pilih halaman</button></div>
-          <p id="range-message" class="range-message" role="status" aria-live="polite">Gunakan koma untuk memisahkan nomor dan tanda - untuk rentang.</p>
-          <div class="bulk-controls"><label for="bulk-mode">Warna cetak<select id="bulk-mode" disabled><option value="">Tidak diubah</option><option value="bw">Hitam putih</option><option value="color">Warna</option></select></label><label for="bulk-copies">Salinan<input id="bulk-copies" type="number" min="1" max="99" step="1" placeholder="Tetap" disabled /></label><button id="apply-bulk" class="button button-light" type="button" disabled>Terapkan ke halaman terpilih</button></div>
-        </div>
-        <div class="preview-toolbar"><div><h3>Pratinjau halaman</h3><p>Halaman kosong dilewati otomatis. Klik halaman untuk memeriksa.</p></div><div class="segments" role="group" aria-label="Tampilkan halaman"><button type="button" class="active" data-preview-filter="all" aria-pressed="true">Semua</button><button type="button" data-preview-filter="color" aria-pressed="false">Warna</button><button type="button" data-preview-filter="bw" aria-pressed="false">Hitam putih</button><button type="button" data-preview-filter="blank" aria-pressed="false">Kosong</button></div></div>
-        <div class="page-actions"><span id="preview-label">Belum ada halaman</span><div><button class="text-button" id="select-all" type="button" disabled>Pilih semua</button><button class="text-button" id="select-none" type="button" disabled>Batal pilih semua</button></div></div>
-        <div id="pages" class="page-grid"><p class="empty">Pilih dokumen untuk melihat halamannya di sini.</p></div>
-        <p class="microcopy">Halaman kosong tidak dicetak dan tidak dihitung biayanya. Hasil pemeriksaan adalah perkiraan; periksa kembali. Jika halaman berisi salah ditandai kosong, ubah statusnya menjadi <b>Ada isi</b>.</p>
-      </section>
-      <aside class="settings-card card" aria-labelledby="settings-heading">
-        <div class="section-top"><div><h2 id="settings-heading">Yang akan dicetak</h2><p>Periksa pilihan sebelum mencetak.</p></div></div>
-        <div class="field-label">Pilih halaman</div>
-        <div class="segments print-segments" role="group" aria-label="Filter cetak"><button type="button" class="active" data-print-filter="all" aria-pressed="true">Semua</button><button type="button" data-print-filter="color" aria-pressed="false">Warna</button><button type="button" data-print-filter="bw" aria-pressed="false">Hitam putih</button></div>
-        <p id="doc-summary" class="doc-summary" role="status" aria-live="polite">Belum ada dokumen</p>
-        <p class="hint">Hanya halaman berisi yang dicentang dan sesuai pilihan ini akan dicetak.</p>
-        <label class="order-label" for="print-order">Urutan halaman</label>
-        <select id="print-order"><option value="forward">Halaman pertama sampai terakhir</option><option value="reverse">Halaman terakhir sampai pertama</option></select>
-        <label class="print-option"><input id="driver-reverse" type="checkbox" /> <span>Printer saya juga mencetak dari halaman terakhir</span></label>
-        <p class="hint">Centang jika pilihan urutan di pengaturan printer juga dari halaman terakhir. Jika tidak, hilangkan centangnya. Periksa lagi di jendela cetak; HY Print tidak dapat mengubah pengaturan printer otomatis.</p>
-        <div class="divider"></div>
-        <div class="rate-heading"><h3>Harga per halaman</h3><span>Diatur admin</span></div>
-        <div class="rate-row"><span>Hitam putih</span><strong id="bw-rate">—</strong></div>
-        <div class="rate-row"><span>Warna</span><strong id="color-rate">—</strong></div>
-        <div class="rate-row"><span>Batas warna</span><strong id="threshold-info">—</strong></div>
-        <p id="settings-status" class="settings-status" role="status">Memuat pengaturan admin…</p>
-        <button id="settings-retry" class="text-button" type="button" hidden>Coba muat lagi</button>
-        <div class="estimate"><span>Perkiraan biaya</span><strong id="total">Rp 0</strong><p id="summary">Belum ada halaman untuk dicetak</p></div>
-        <button id="print" class="primary" type="button" disabled><span aria-hidden="true">▣</span> Lanjut ke cetak</button>
-        <p class="print-note">Di jendela cetak, pilih printer, <b>semua halaman</b>, dan <b>1 salinan</b>. Jika ukuran atau posisi dokumen berbeda, semua akan memakai pengaturan kertas yang sama. Periksa hasilnya sebelum mencetak.</p>
-      </aside>
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1,viewport-fit=cover" name="viewport"/><meta name="theme-color" content="#f2f5fa"/><meta content="Pemeriksaan PDF standar: jumlah halaman, warna, halaman kosong, ukuran kertas, orientasi, dan estimasi biaya. Berkas diproses di perangkat Anda." name="description"/><link rel="icon" type="image/svg+xml" href="/hy-printing-mark.svg"/><title>HY Print — Pemeriksaan &amp; estimasi PDF</title></head><body>
+<div class="app">
+<header class="topbar">
+  <a aria-label="HY Print" class="brand" href="/"><span aria-hidden="true" class="brand-mark">HY</span><strong>HY Print</strong></a>
+  <h1 class="visually-hidden">Pemeriksaan PDF</h1>
+  <details class="document-picker">
+    <summary><span class="file-type">PDF</span><strong id="active-document-label">Belum ada PDF</strong><span id="page-count">0 berkas</span><span data-icon="chevron-down"></span></summary>
+    <div class="document-picker-body"><div class="documents" id="documents"><p class="empty">Belum ada PDF. Tambahkan dokumen untuk memulai.</p></div><details class="help"><summary>Petunjuk &amp; privasi</summary><p>PDF diproses di perangkat Anda. Maksimal 20 berkas, 50 MB per berkas, dan 1.000 halaman keseluruhan. Deteksi warna serta halaman kosong dapat dikoreksi melalui pratinjau.</p><p>Unduh hasil yang diperlukan sebelum menutup atau memuat ulang halaman. PDF Anda tidak disimpan di server.</p><p>Semua halaman diperiksa. Pilihan halaman menentukan estimasi biaya dan halaman yang dicetak.</p></details></div>
+  </details>
+  <div class="top-actions">
+    <span class="privacy" title="PDF diproses di perangkat Anda, tidak diunggah ke server">PDF tetap di perangkat</span>
+    <button type="button" class="ghost" id="report-open" data-open-dialog="report-dialog" title="Unduh laporan"><span data-icon="download"></span><span class="label">Laporan</span></button>
+    <button type="button" class="ghost" id="admin-open" title="Pengaturan admin"><span data-icon="user"></span><span class="label">Admin</span></button>
+    <button type="button" class="primary" id="add-file" title="Pilih atau seret berkas PDF"><span data-icon="plus"></span><span class="label">Tambah PDF</span></button>
+    <input accept=".pdf,application/pdf" hidden id="file" multiple type="file">
+  </div>
+</header>
+<p aria-live="polite" class="notice" hidden id="notice" role="status"></p>
+<nav class="workspace-switch" aria-label="Tampilan pemeriksaan">
+  <button type="button" data-workspace-view="preview" aria-pressed="true" aria-controls="editor">Pratinjau</button>
+  <button type="button" data-workspace-view="results" aria-pressed="false" aria-controls="results-panel paper-panel">Hasil</button>
+</nav>
+<main class="workspace" id="workspace" data-view="preview">
+  <section class="editor card" id="editor" aria-labelledby="editor-title">
+    <div class="editor-head">
+      <h2 id="editor-title">Pratinjau halaman</h2>
+      <div role="group" aria-label="Filter pratinjau" class="segments">
+        <button aria-pressed="true" class="active" data-preview-filter="all">Semua</button>
+        <button aria-pressed="false" data-preview-filter="color">Warna</button>
+        <button aria-pressed="false" data-preview-filter="bw">Hitam putih</button>
+        <button aria-pressed="false" data-preview-filter="blank">Kosong</button>
+      </div>
+      <button type="button" class="ghost" data-open-dialog="selection-dialog" aria-label="Pilihan halaman" title="Pilihan halaman"><span data-icon="list"></span><span class="label">Pilihan halaman</span></button>
     </div>
-    <footer><span>HY Print</span><span>Dokumen tidak dikirim ke server · Cetak melalui browser</span></footer>
-  </main>
-  <dialog id="preview-dialog" class="preview-dialog" aria-labelledby="preview-title">
-    <div class="dialog-top"><div><h2 id="preview-title">Lihat halaman</h2><p id="preview-meta"></p></div><button id="preview-close" class="icon-button" type="button" aria-label="Tutup tampilan halaman">×</button></div>
-    <div class="full-preview"><canvas id="preview-canvas" aria-label="Tampilan halaman diperbesar"></canvas></div>
-  </dialog>
-  <dialog id="admin-dialog" aria-labelledby="admin-title">
-    <div class="dialog-top"><div><h2 id="admin-title">Pengaturan admin</h2><p>Atur harga dan batas warna untuk semua pengguna.</p></div><button id="admin-close" class="icon-button" type="button" aria-label="Tutup">×</button></div>
-    <p id="admin-message" class="notice" role="status" aria-live="polite" hidden></p>
-    <form id="login-form" hidden><label for="admin-password">Kata sandi admin</label><input id="admin-password" type="password" autocomplete="current-password" required /><button class="primary" type="submit">Masuk</button></form>
-    <form id="admin-form" hidden>
-      <label for="threshold">Batas warna pada halaman (%)</label><input id="threshold" type="number" min="0.1" max="100" step="0.1" required /><p class="admin-hint">Jika warna kurang dari batas ini, halaman dianggap hitam putih. Anda tetap dapat mengubahnya.</p>
-      <div class="price-fields"><div><label for="bw-price">Harga hitam putih (Rp)</label><input id="bw-price" type="number" min="0" max="10000000" step="1" required /></div><div><label for="color-price">Harga warna (Rp)</label><input id="color-price" type="number" min="0" max="10000000" step="1" required /></div></div>
-      <button class="primary" type="submit">Simpan pengaturan</button><button id="admin-logout" class="button button-light" type="button">Keluar</button>
-    </form>
-    <details id="password-details" class="password-details" hidden>
-      <summary>Ganti kata sandi</summary>
-      <form id="password-form">
-        <label for="current-password">Kata sandi saat ini</label>
-        <input id="current-password" type="password" autocomplete="current-password" maxlength="256" required />
-        <label for="new-password">Kata sandi baru</label>
-        <input id="new-password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required aria-describedby="password-hint" />
-        <p id="password-hint" class="admin-hint">Gunakan minimal 12 karakter dan pilih kata sandi yang tidak digunakan di tempat lain.</p>
-        <label for="confirm-password">Ulangi kata sandi baru</label>
-        <input id="confirm-password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required />
-        <button class="primary" type="submit">Simpan kata sandi baru</button>
-      </form>
-    </details>
-  </dialog>
-  <script type="module" src="/src/main.js"></script>
-</body>
-</html>
+    <div class="page-grid" id="pages"><div class="empty-preview"><span>PDF</span><h3>Mulai dari dokumen Anda</h3><p>Tambahkan PDF untuk memulai.<br/>Pratinjau dan hasil analisis akan muncul di sini.</p></div></div>
+    <div class="editor-foot">
+      <div class="grid-pagination" aria-label="Bagian pratinjau">
+        <button type="button" aria-label="Bagian sebelumnya" title="Bagian sebelumnya" disabled id="grid-prev"><span data-icon="chevron-left"></span></button>
+        <span id="grid-count">0 bagian</span>
+        <button type="button" aria-label="Bagian berikutnya" title="Bagian berikutnya" disabled id="grid-next"><span data-icon="chevron-right"></span></button>
+      </div>
+      <span id="preview-label">Belum ada halaman</span>
+    </div>
+    <div class="print-bar">
+      <div class="print-bar-text">
+        <label for="print-filter">Cetak</label>
+        <p class="hint" id="print-selection-status" role="status" hidden></p>
+      </div>
+      <select id="print-filter" aria-label="Filter halaman cetak" aria-describedby="print-selection-status" disabled>
+        <option value="all">Semua halaman</option>
+        <option value="bw">Hitam putih saja</option>
+        <option value="color">Warna saja</option>
+      </select>
+      <button class="primary" id="print-selected" type="button" aria-describedby="print-selection-status" disabled><span data-icon="printer"></span>Cetak</button>
+    </div>
+  </section>
+  <aside aria-label="Hasil pemeriksaan dan estimasi" class="inspector">
+    <div aria-label="Ringkasan semua dokumen" class="stats card"><div><strong id="stat-pages">0</strong><span>Halaman</span></div><div class="is-color"><strong id="stat-color">0</strong><span>Warna</span></div><div><strong id="stat-bw">0</strong><span>Hitam putih</span></div><div class="is-blank"><strong id="stat-blank">0</strong><span>Kosong</span></div></div>
+    <section class="estimate-panel">
+      <div class="estimate-heading"><h2>Estimasi biaya</h2></div>
+      <div class="estimate-total"><strong id="total">—</strong><p id="summary">Belum ada halaman dihitung.</p></div>
+      <button type="button" id="estimate-open" data-open-dialog="estimate-dialog">Rincian <span data-icon="chevron-right"></span></button>
+    </section>
+    <section aria-labelledby="page-number-heading" class="page-number-panel result-card card" id="results-panel"><h2 id="page-number-heading">Nomor halaman</h2><p class="hint" id="copy-document-label">Pilih dokumen untuk menyalin nomor halamannya.</p><div class="segments number-mode" id="number-mode" role="group" aria-label="Jenis nomor halaman" hidden><button type="button" data-number-mode="physical" aria-pressed="true" class="active" title="Urutan halaman di berkas. Dipakai saat mencetak.">Fisik</button><button type="button" data-number-mode="label" aria-pressed="false" title="Nomor seperti yang tampil di Foxit/Acrobat">Label PDF</button></div><p class="hint number-mode-hint" id="number-mode-hint" hidden></p><div class="page-number-lists"><div class="page-number-row"><label for="numbers-all">Semua <span id="number-count-all">0</span></label><input aria-label="Nomor halaman semua" id="numbers-all" placeholder="—" readonly=""/><button aria-label="Salin nomor halaman semua" data-copy-pages="all" disabled="" title="Salin" type="button"><span data-icon="copy"></span></button></div><div class="page-number-row"><label for="numbers-color">Warna <span id="number-count-color">0</span></label><input aria-label="Nomor halaman warna" id="numbers-color" placeholder="—" readonly=""/><button aria-label="Salin nomor halaman warna" data-copy-pages="color" disabled="" title="Salin" type="button"><span data-icon="copy"></span></button></div><div class="page-number-row"><label for="numbers-bw">Hitam putih <span id="number-count-bw">0</span></label><input aria-label="Nomor halaman hitam putih" id="numbers-bw" placeholder="—" readonly=""/><button aria-label="Salin nomor halaman hitam putih" data-copy-pages="bw" disabled="" title="Salin" type="button"><span data-icon="copy"></span></button></div><div class="page-number-row"><label for="numbers-blank">Kosong <span id="number-count-blank">0</span></label><input aria-label="Nomor halaman kosong" id="numbers-blank" placeholder="—" readonly=""/><button aria-label="Salin nomor halaman kosong" data-copy-pages="blank" disabled="" title="Salin" type="button"><span data-icon="copy"></span></button></div></div><p aria-live="polite" class="copy-status" id="copy-status" role="status"></p></section>
+    <section class="non-a4-panel result-card card" id="paper-panel" aria-labelledby="paper-title">
+      <button type="button" class="paper-summary" data-open-dialog="paper-dialog" aria-haspopup="dialog">
+        <span><strong id="paper-title">Ukuran kertas</strong><small>Selain A4 · <span id="non-a4-count">0 halaman</span></small></span>
+        <span data-icon="chevron-right"></span>
+      </button>
+    </section>
+    <footer>HY Print · <a download="" href="/hy-print-source.zip">Kode sumber (AGPL)</a></footer>
+  </aside>
+</main>
+</div>
+<dialog id="paper-dialog" aria-labelledby="non-a4-heading">
+  <div class="dialog-top"><h2 id="non-a4-heading">Ukuran, orientasi, dan kualitas</h2><button type="button" data-close-dialog aria-label="Tutup">×</button></div>
+  <h3>Nomor halaman selain A4</h3>
+  <div class="non-a4-copy"><input aria-label="Nomor halaman bukan A4" id="numbers-non-a4" placeholder="Semua halaman A4" readonly=""/><button aria-label="Salin nomor halaman bukan A4" data-copy-pages="non-a4" disabled="" title="Salin nomor halaman bukan A4" type="button">Salin</button></div><details class="compact-details" id="non-a4-details"><summary>Rincian ukuran</summary><div class="details-content" id="non-a4-groups"><p class="hint">Tambahkan PDF untuk melihat ukuran halamannya.</p></div></details><p class="hint" id="non-a4-hint">Ukuran asli dokumen aktif. A4 mendatar tetap termasuk A4.</p><details class="quality-panel compact-details"><summary>Ukuran, orientasi, dan kualitas dokumen</summary><div class="details-content"><div class="section-top"><h2>Kualitas PDF</h2><button class="text-button" disabled="" id="reset-colors">Reset deteksi warna</button></div><div id="quality-details">Ukuran, orientasi, dan halaman yang perlu ditinjau akan ditampilkan di sini.</div></div></details>
+  <p id="paper-copy-status" class="copy-status" role="status"></p>
+</dialog>
+<dialog id="report-dialog" aria-labelledby="report-heading" aria-describedby="report-status">
+  <div class="dialog-top"><h2 id="report-heading">Unduh laporan</h2><button type="button" data-close-dialog aria-label="Tutup">×</button></div>
+  <p class="hint" id="report-status" role="status">Tambahkan PDF untuk membuat laporan.</p>
+  <div class="report-actions"><button class="primary" disabled="" id="report-html">Unduh HTML</button><button disabled="" id="report-csv">Unduh CSV</button></div>
+</dialog>
+<dialog id="estimate-dialog" aria-labelledby="estimate-heading">
+  <div class="dialog-top"><h2 id="estimate-heading">Estimasi biaya</h2><button type="button" data-close-dialog aria-label="Tutup">×</button></div>
+  <p class="hint" id="doc-summary">Belum ada dokumen</p><details class="compact-details estimate-options"><summary>Filter estimasi</summary><div class="details-content"><div class="dialog-fields"><div class="dialog-field"><label for="paper-group">Ukuran kertas</label><select id="paper-group"><option value="all">Semua ukuran</option></select></div><div class="dialog-field"><label for="estimate-mode">Klasifikasi</label><select id="estimate-mode"><option value="all">Semua klasifikasi</option><option value="color">Warna</option><option value="bw">Hitam putih</option></select></div></div><label class="check-label"><input id="include-blank" type="checkbox"/>Hitung halaman kosong dengan tarif hitam putih (Semua klasifikasi)</label></div></details><details class="compact-details estimate-rates"><summary>Tarif &amp; rincian biaya</summary><div class="details-content"><div class="rates"><h3>Tarif dasar / halaman</h3><div><span>Hitam putih</span><strong id="bw-rate">—</strong></div><div><span>Warna</span><strong id="color-rate">—</strong></div><div><span>Ambang warna</span><strong id="threshold-info">—</strong></div></div><div id="invoice-lines"></div><p class="hint">Tarif khusus ukuran digunakan jika tersedia. Bahan khusus dan finishing belum termasuk.</p></div></details><p class="hint" id="settings-status" role="status">Memuat tarif…</p><button class="text-button" hidden="" id="settings-retry">Muat ulang tarif</button>
+</dialog>
+<dialog id="selection-dialog" aria-labelledby="selection-heading">
+  <div class="dialog-top"><h2 id="selection-heading">Pilihan halaman</h2><button type="button" data-close-dialog aria-label="Tutup">×</button></div>
+  <div class="preview-actions"><button type="button" disabled id="select-all">Pilih semua</button><button type="button" disabled id="select-none">Batal pilih</button></div><div class="details-content"><label for="page-range">Halaman untuk estimasi dan cetak pada dokumen aktif</label><div class="range-controls"><input disabled="" id="page-range" placeholder="Contoh: 1-5, 8, 10-12"/><button disabled="" id="apply-range">Terapkan</button></div><p class="hint" id="range-message" role="status">Semua halaman dipilih secara bawaan.</p><div class="bulk-controls"><label>Klasifikasi pilihan<select disabled="" id="bulk-mode"><option value="">Tidak diubah</option><option value="bw">Hitam putih</option><option value="color">Warna</option></select></label><button disabled="" id="apply-bulk">Koreksi pilihan</button></div></div>
+</dialog>
+<dialog aria-labelledby="preview-title" class="preview-dialog" id="preview-dialog"><div class="dialog-top"><div><h2 id="preview-title">Pratinjau halaman</h2><p id="preview-meta"></p></div><button aria-label="Tutup pratinjau" id="preview-close"><span data-icon="close"></span></button></div><div class="viewer-tools"><button aria-label="Halaman sebelumnya" id="preview-prev">Sebelumnya</button><label>Halaman <input id="preview-jump" min="1" type="number" value="1"/></label><button id="preview-go">Buka halaman</button><span id="preview-count"></span><button aria-label="Halaman berikutnya" id="preview-next">Berikutnya</button><button aria-label="Perkecil" id="zoom-out">−</button><output id="zoom-label">100%</output><button aria-label="Perbesar" id="zoom-in">+</button></div><section aria-label="Koreksi halaman aktif" class="preview-corrections"><strong>Koreksi halaman</strong><label for="preview-color">Klasifikasi<select id="preview-color"><option value="bw">Hitam putih</option><option value="color">Warna</option></select></label><label for="preview-blank">Isi halaman<select id="preview-blank"><option value="content">Ada isi</option><option value="blank">Kosong</option></select></label><p aria-live="polite" id="preview-correction-status" role="status"></p></section><p id="preview-status" role="status"></p><div class="full-preview"><canvas aria-label="Pratinjau PDF warna asli" id="preview-canvas"></canvas></div></dialog>
+<dialog aria-labelledby="admin-title" id="admin-dialog">
+<div class="dialog-top">
+<div>
+<h2 id="admin-title">Pengaturan admin</h2>
+<p>Atur harga dan batas warna untuk semua pengguna.</p>
+</div>
+<button aria-label="Tutup" class="icon-button" id="admin-close" type="button">
+          ×
+        </button>
+</div>
+<p aria-live="polite" class="notice" hidden="" id="admin-message" role="status"></p>
+<form hidden="" id="login-form">
+<label for="admin-password">Kata sandi admin</label><input autocomplete="current-password" id="admin-password" required="" type="password"/><button class="primary" type="submit">Masuk</button>
+</form>
+<form hidden="" id="admin-form">
+<p class="hint" id="admin-settings-status" role="status"></p>
+<button class="text-button" hidden id="admin-settings-retry" type="button">Muat ulang tarif</button>
+<label for="threshold">Batas warna pada halaman (%)</label><input id="threshold" max="100" min="0.1" required="" step="0.1" type="number"/>
+<p class="admin-hint">
+          Jika warna kurang dari batas ini, halaman dianggap hitam putih. Anda
+          tetap dapat mengubahnya.
+        </p>
+<div class="price-fields">
+<div>
+<label for="bw-price">Tarif dasar hitam putih (Rp)</label><input id="bw-price" max="10000000" min="0" required="" step="1" type="number"/>
+</div>
+<div>
+<label for="color-price">Tarif dasar warna (Rp)</label><input id="color-price" max="10000000" min="0" required="" step="1" type="number"/>
+</div>
+</div>
+<details class="paper-rates">
+<summary>Tarif khusus ukuran kertas</summary>
+<p class="admin-hint">
+            Isi kedua harga untuk mengaktifkan tarif khusus. Kosongkan keduanya
+            untuk menggunakan tarif dasar. Harga per halaman, tanpa
+            finishing.
+          </p>
+<div class="paper-rate">
+<span>Kertas</span><span>Hitam putih</span><span>Warna</span>
+</div>
+<div id="paper-rates-fields"></div>
+</details>
+<button class="primary" type="submit">Simpan pengaturan</button><button class="button button-light" id="admin-logout" type="button">
+          Keluar
+        </button>
+</form>
+<details class="password-details" hidden="" id="password-details">
+<summary>Ganti kata sandi</summary>
+<form id="password-form">
+<label for="current-password">Kata sandi saat ini</label>
+<input autocomplete="current-password" id="current-password" maxlength="256" required="" type="password"/>
+<label for="new-password">Kata sandi baru</label>
+<input aria-describedby="password-hint" autocomplete="new-password" id="new-password" maxlength="256" minlength="12" required="" type="password"/>
+<p class="admin-hint" id="password-hint">
+            Gunakan minimal 12 karakter dan pilih kata sandi yang tidak
+            digunakan di tempat lain.
+          </p>
+<label for="confirm-password">Ulangi kata sandi baru</label>
+<input autocomplete="new-password" id="confirm-password" maxlength="256" minlength="12" required="" type="password"/>
+<button class="primary" type="submit">Simpan kata sandi baru</button>
+</form>
+</details>
+</dialog>
+<script src="/src/main.js" type="module"></script></body></html>

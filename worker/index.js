@@ -1,3 +1,4 @@
+import {validSettings, cleanSettings} from '../src/settings.js';
 const SETTINGS_DEFAULT = Object.freeze({ threshold: 1, bwPrice: 500, colorPrice: 1500 });
 const COOKIE = '__Host-hyprint_admin';
 const SESSION_SECONDS = 4 * 60 * 60;
@@ -5,12 +6,6 @@ const encoder = new TextEncoder();
 
 function json(status, data, headers = {}) {
   return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers } });
-}
-function validSettings(value) {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    && typeof value.threshold === 'number' && Number.isFinite(value.threshold) && value.threshold >= 0.1 && value.threshold <= 100
-    && Number.isSafeInteger(value.bwPrice) && value.bwPrice >= 0 && value.bwPrice <= 10_000_000
-    && Number.isSafeInteger(value.colorPrice) && value.colorPrice >= 0 && value.colorPrice <= 10_000_000;
 }
 function allowedOrigin(request) {
   return request.headers.get('Origin') === new URL(request.url).origin;
@@ -104,7 +99,7 @@ async function getSettings(env) {
   if (!raw) return SETTINGS_DEFAULT;
   let data;
   try { data = JSON.parse(raw); } catch { return SETTINGS_DEFAULT; }
-  return validSettings(data) ? { threshold:data.threshold, bwPrice:data.bwPrice, colorPrice:data.colorPrice } : SETTINGS_DEFAULT;
+  return validSettings(data) ? cleanSettings(data) : SETTINGS_DEFAULT;
 }
 
 export default {
@@ -142,7 +137,7 @@ export default {
         if (!await authenticated(request,env)) return json(401,{error:'Masuk sebagai admin terlebih dahulu.'});
         const value = await parseJson(request);
         if (!validSettings(value)) return json(400,{error:'Periksa kembali harga dan batas warna.'});
-        const settings = {threshold:value.threshold,bwPrice:value.bwPrice,colorPrice:value.colorPrice};
+        const settings = cleanSettings(value);
         await env.SETTINGS.put('settings',JSON.stringify(settings));
         return json(200,{ok:true,settings});
       }
