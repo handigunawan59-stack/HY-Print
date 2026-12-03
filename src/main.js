@@ -1,13 +1,14 @@
 import './style.css';
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import {paperName, classifyColor, colorCoverage, isBlankPage, isBlankFromEvidence, reverseForDriver, printPreferences, storePrintPreferences, documentKind, filterPages} from './model.js';
+import {paperName, classifyColor, isBlankPage, isBlankFromEvidence, reverseForDriver, printPreferences, storePrintPreferences, documentKind, filterPages} from './model.js';
+import {analyzeColor, overlayPixels, describeColor} from './color.js';
 import {validatePasswordChange} from './admin-password.js';
 import {summarizeOrder, planOrder, applyRange, applyBulk, hasPendingRange} from './order.js';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 const $ = id => document.getElementById(id);
-const ui = Object.fromEntries(['file','notice','file-info','filename','file-detail','page-count','pages','select-all','select-none','change-file','preview-label','doc-summary','threshold','bw-price','color-price','bw-rate','color-rate','threshold-info','settings-status','settings-retry','total','summary','print','admin-open','admin-close','admin-dialog','admin-message','login-form','admin-form','admin-password','admin-logout','preview-dialog','preview-title','preview-meta','preview-close','preview-canvas','password-details','password-form','current-password','new-password','confirm-password','documents','add-file','page-range','apply-range','range-message','active-document-label','bulk-mode','bulk-copies','apply-bulk'].map(id=>[id,$(id)]));
+const ui = Object.fromEntries(['file','notice','file-info','filename','file-detail','page-count','pages','select-all','select-none','change-file','preview-label','doc-summary','threshold','bw-price','color-price','bw-rate','color-rate','threshold-info','settings-status','settings-retry','total','summary','print','admin-open','admin-close','admin-dialog','admin-message','login-form','admin-form','admin-password','admin-logout','preview-dialog','preview-title','preview-meta','preview-close','preview-canvas','preview-mark','preview-color','password-details','password-form','current-password','new-password','confirm-password','documents','add-file','page-range','apply-range','range-message','active-document-label','bulk-mode','bulk-copies','apply-bulk'].map(id=>[id,$(id)]));
 const state = {documents:[],activeId:null,busy:false,printing:false,settings:null,previewFilter:'all',printFilter:'all'};
 let nextDocumentId=1;
 const activeDocument = () => state.documents.find(doc=>doc.id===state.activeId) || null;
@@ -101,7 +102,7 @@ function drawRows() {
     check.addEventListener('change',()=>{page.selected=check.checked;clearRangeForManualSelection();drawDocuments();updateSummary()});label.append(check,document.createTextNode(`Hal. ${page.number}`));
     header.append(label,el('span',{},page.paper));
     const controls=el('div',{class:'tile-controls'});
-    const mode=el('select',{'aria-label':`Warna cetak halaman ${page.number}`,title:`Warna pada halaman sekitar ${(page.coverage*100).toFixed(2)}%`});
+    const mode=el('select',{'aria-label':`Warna cetak halaman ${page.number}`,title:describeColor(page.coverage,state.settings?.threshold??0,page.castIgnored)});
     mode.append(el('option',{value:'bw'},'Hitam putih'),el('option',{value:'color'},'Warna'));mode.value=page.color?'color':'bw';
     mode.addEventListener('change',()=>{page.color=mode.value==='color';drawRows();updateSummary()});
     const copies=el('input',{type:'number',min:1,max:99,step:1,'aria-label':`Salinan halaman ${page.number}`});copies.value=page.copies;
@@ -112,12 +113,22 @@ function drawRows() {
     controls.append(mode,copies);tile.append(imageArea,header,controls,blank);ui.pages.append(tile);
   });
 }
-let previewToken=0;
+let previewToken=0,previewPage=null;
+// Repeat the analysis the page was classified with and return its counted pixels as a highlight layer.
+async function colorMarks(pdfPage,viewport) {
+  const canvas=document.createElement('canvas');canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+  const context=canvas.getContext('2d',{willReadFrequently:true});
+  await pdfPage.render({canvasContext:context,viewport,background:'#fff'}).promise;
+  const {mask}=analyzeColor(context.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height);
+  context.putImageData(new ImageData(overlayPixels(mask,canvas.width,canvas.height),canvas.width,canvas.height),0,0);
+  return canvas;
+}
 async function showPreview(page) {
   if(!state.pdf)return;
-  const token=++previewToken;
+  const token=++previewToken,marking=ui['preview-mark'].checked;previewPage=page;
   ui['preview-title'].textContent=`${activeDocument().name} — halaman ${page.number}`;
   ui['preview-meta'].textContent=`${page.paper} · ${page.width.toFixed(0)} × ${page.height.toFixed(0)} mm · ${page.color?'Warna':'Hitam putih'}`;
+  ui['preview-color'].textContent=describeColor(page.coverage,state.settings?.threshold??0,page.castIgnored);
   ui['preview-canvas'].width=1;ui['preview-canvas'].height=1;
   if(!ui['preview-dialog'].open)ui['preview-dialog'].showModal();
   try {
@@ -125,13 +136,17 @@ async function showPreview(page) {
     const viewport=pdfPage.getViewport({scale:Math.min(2,1300/Math.max(base.width,base.height))});
     const canvas=document.createElement('canvas');canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
     await pdfPage.render({canvasContext:canvas.getContext('2d'),viewport,background:'#fff'}).promise;
+    const marks=marking?await colorMarks(pdfPage,base):null;
     if(token!==previewToken)return;
-    ui['preview-canvas'].width=canvas.width;ui['preview-canvas'].height=canvas.height;ui['preview-canvas'].classList.toggle('bw',!page.color);
-    ui['preview-canvas'].getContext('2d').drawImage(canvas,0,0);
+    // The highlight is itself a color, so the gray preview filter is lifted while it is shown.
+    ui['preview-canvas'].width=canvas.width;ui['preview-canvas'].height=canvas.height;ui['preview-canvas'].classList.toggle('bw',!page.color && !marking);
+    const context=ui['preview-canvas'].getContext('2d');context.drawImage(canvas,0,0);
+    if(marks){context.imageSmoothingEnabled=false;context.drawImage(marks,0,0,canvas.width,canvas.height);}
   } catch(error){if(token===previewToken){ui['preview-dialog'].close();showNotice('Halaman tidak bisa ditampilkan: '+error.message)}}
 }
 ui['preview-close'].addEventListener('click',()=>ui['preview-dialog'].close());
-ui['preview-dialog'].addEventListener('close',()=>previewToken++);
+ui['preview-dialog'].addEventListener('close',()=>{previewToken++;previewPage=null});
+ui['preview-mark'].addEventListener('change',()=>{if(previewPage && ui['preview-dialog'].open)showPreview(previewPage)});
 function applySettings(value,{reclassify=false}={}) {
   if(!Number.isFinite(value.threshold)||value.threshold<.1||value.threshold>100||!Number.isInteger(value.bwPrice)||value.bwPrice<0||value.bwPrice>10000000||!Number.isInteger(value.colorPrice)||value.colorPrice<0||value.colorPrice>10000000) throw new Error('Data pengaturan tidak valid.');
   state.settings=value;
@@ -227,7 +242,7 @@ async function processFile(file) {
       const context=canvas.getContext('2d',{willReadFrequently:true});
       await page.render({canvasContext:context,viewport,background:'#fff'}).promise;
       const pixelData=context.getImageData(0,0,canvas.width,canvas.height).data;
-      const coverage=colorCoverage(pixelData);
+      const {coverage,castIgnored}=analyzeColor(pixelData,canvas.width,canvas.height);
       let blank=false;
       if (isBlankPage(pixelData)) {
         try {
@@ -248,7 +263,7 @@ async function processFile(file) {
       const width=viewport.width*25.4/72,height=viewport.height*25.4/72;
       const scale=Math.min(180/canvas.width,210/canvas.height,1),thumb=document.createElement('canvas');
       thumb.width=Math.max(1,Math.round(canvas.width*scale));thumb.height=Math.max(1,Math.round(canvas.height*scale));thumb.getContext('2d').drawImage(canvas,0,0,thumb.width,thumb.height);
-      pages.push({number:n,width,height,paper:paperName(width,height),coverage,color:classifyColor(coverage,state.settings.threshold),blank,selected:true,copies:1,thumb:thumb.toDataURL('image/jpeg',.78)});
+      pages.push({number:n,width,height,paper:paperName(width,height),coverage,castIgnored,color:classifyColor(coverage,state.settings.threshold),blank,selected:true,copies:1,thumb:thumb.toDataURL('image/jpeg',.78)});
       canvas.width=canvas.height=thumb.width=thumb.height=0;
       showNotice(`Memeriksa ${file.name}, halaman ${n} dari ${pdf.numPages}…`);
     }

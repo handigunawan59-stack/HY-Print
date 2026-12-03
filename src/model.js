@@ -1,17 +1,12 @@
+import {analyzeColor} from './color.js';
+
 const sizes = [['A4',210,297], ['A3',297,420], ['A5',148,210], ['Letter',215.9,279.4], ['Legal',215.9,355.6], ['F4',210,330]];
 export function paperName(w,h) {
   const [short,long] = [w,h].sort((a,b)=>a-b);
   return sizes.find(([,a,b])=>Math.abs(short-Math.min(a,b))<=2 && Math.abs(long-Math.max(a,b))<=2)?.[0] ?? 'Kustom';
 }
 export function classifyColor(coverage, thresholdPercent) { return coverage >= thresholdPercent / 100; }
-export function colorCoverage(rgba) {
-  let colored=0;
-  for(let i=0;i<rgba.length;i+=4) {
-    const r=rgba[i],g=rgba[i+1],b=rgba[i+2];
-    if(Math.max(r,g,b)-Math.min(r,g,b)>=30 && Math.min(r,g,b)<240) colored++;
-  }
-  return rgba.length ? colored/(rgba.length/4) : 0;
-}
+export function colorCoverage(rgba, width, height) { return analyzeColor(rgba, width, height).coverage; }
 // Only purely white pixels count as blank. Preserve even very faint marks.
 export function isBlankPage(rgba) {
   if (!rgba.length || rgba.length % 4 !== 0) return false;
